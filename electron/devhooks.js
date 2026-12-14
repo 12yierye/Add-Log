@@ -1,0 +1,77 @@
+'use strict';
+
+/**
+ * 仅用于开发自检的钩子，正常运行时完全不参与。
+ *   ADD_LOG_CAPTURE=<png>        加载完成后截图并退出
+ *   ADD_LOG_CAPTURE_SCROLL=<px>  截图前把编辑区滚动到指定位置
+ *   ADD_LOG_E2E=1                自动填表并提交一次，验证「表单 → IPC → 写盘」链路
+ */
+
+const fs = require('fs');
+
+const delay = ms => new Promise(r => setTimeout(r, ms));
+
+const E2E_SCRIPT = `(async () => {
+  // 等界面把首屏数据读完，否则填进去的内容会被初始化流程覆盖
+  for (let i = 0; i < 100; i++) {
+    if (document.body.dataset.ready === '1') break;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  const setVal = (id, v) => {
+    const node = document.getElementById(id);
+    node.value = v;
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+    node.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  document.querySelector('#timeModeGroup [data-mode="range"]').click();
+  document.querySelector('#kindGroup [data-kind="event"]').click();
+  setVal('date', '2026-12-14');
+  setVal('start', '16:40');
+  setVal('end', '18:30');
+  setVal('title', '端到端测试事件');
+  setVal('content', '第一行\\n第二行');
+  const status = document.getElementById('status');
+  status.value = '进行中';
+  status.dispatchEvent(new Event('change', { bubbles: true }));
+
+  document.getElementById('btnAddVio').click();
+  const row = document.querySelector('.vio-row');
+  row.querySelector('.vr-member').value = '测试成员';
+  row.querySelector('.vr-level').value = '严重';
+  row.querySelector('.vr-action').value = '书面检讨';
+  row.querySelector('.vr-note').value = '自动测试写入';
+
+  await new Promise(r => setTimeout(r, 60));
+  document.getElementById('form').requestSubmit();
+  await new Promise(r => setTimeout(r, 1500));
+  return document.getElementById('syncState').textContent;
+})()`;
+
+function attach(win, app) {
+  if (!process.env.ADD_LOG_CAPTURE) return;
+
+  win.webContents.once('did-finish-load', async () => {
+    let e2eResult = null;
+    try {
+      if (process.env.ADD_LOG_E2E) {
+        e2eResult = await win.webContents.executeJavaScript(E2E_SCRIPT, true);
+        console.log('[e2e] sync state:', e2eResult);
+      }
+      const scroll = Number(process.env.ADD_LOG_CAPTURE_SCROLL || 0);
+      if (scroll > 0) {
+        await win.webContents.executeJavaScript(
+          `document.querySelector('.editor-scroll').scrollTop = ${scroll}`
+        );
+      }
+      await delay(450);
+      const image = await win.webContents.capturePage();
+      fs.writeFileSync(process.env.ADD_LOG_CAPTURE, image.toPNG());
+      console.log('[capture] saved', process.env.ADD_LOG_CAPTURE);
+    } catch (err) {
+      console.error('[capture] failed', err);
+    }
+    app.quit();
+  });
+}
+
+module.exports = { attach };

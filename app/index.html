@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Add-Log · 社团日志录入</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">AL</span>
+      <div class="brand-text">
+        <strong>Add-Log</strong>
+        <span>社团日志录入与同步</span>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <span class="sync-state" id="syncState">正在读取…</span>
+      <button type="button" class="ghost" id="btnOpenSite">打开日志页</button>
+      <button type="button" class="ghost" id="btnSync">重新生成</button>
+      <button type="button" class="ghost" id="btnSettings">设置</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="search-row">
+        <input type="search" id="search" placeholder="搜索标题、内容、成员…" autocomplete="off">
+      </div>
+
+      <div class="filters" id="filters">
+        <button type="button" class="chip is-active" data-filter="all">全部</button>
+        <button type="button" class="chip" data-filter="event">事件</button>
+        <button type="button" class="chip" data-filter="custom">自定义</button>
+        <button type="button" class="chip" data-filter="violation">违纪</button>
+        <button type="button" class="chip" data-filter="hasVio">含违纪</button>
+      </div>
+
+      <div class="list-head">
+        <span id="listCount">0 条记录</span>
+        <button type="button" class="primary small" id="btnNew">+ 新建日志</button>
+      </div>
+
+      <div class="entry-list" id="entryList">
+        <div class="list-empty">还没有记录</div>
+      </div>
+    </aside>
+
+    <section class="editor">
+      <div class="editor-scroll">
+        <div class="editor-head">
+          <div>
+            <h1 id="editorTitle">新建日志</h1>
+            <p id="editorSub">默认日期为今天，可以随时调整</p>
+          </div>
+          <span class="edit-flag" id="editFlag" hidden>编辑中</span>
+        </div>
+
+        <form id="form" autocomplete="off">
+          <div class="field">
+            <label class="field-label">记录类型</label>
+            <div class="segmented" id="kindGroup">
+              <button type="button" class="seg is-active" data-kind="event">事件</button>
+              <button type="button" class="seg" data-kind="custom">自定义事件</button>
+              <button type="button" class="seg" data-kind="violation">违纪记录</button>
+            </div>
+            <p class="field-hint">类型只影响日志页上的强调色，内容都可以自由填写。</p>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="date">日期</label>
+              <div class="inline">
+                <input type="date" id="date" required>
+                <button type="button" class="mini" data-quick="0">今天</button>
+                <button type="button" class="mini" data-quick="1">昨天</button>
+                <button type="button" class="mini" data-quick="2">前天</button>
+              </div>
+              <p class="field-hint" id="dateHint"></p>
+            </div>
+
+            <div class="field">
+              <label class="field-label">时间</label>
+              <div class="segmented" id="timeModeGroup">
+                <button type="button" class="seg is-active" data-mode="point">时间点</button>
+                <button type="button" class="seg" data-mode="range">时间段</button>
+                <button type="button" class="seg" data-mode="allday">只记日期</button>
+              </div>
+              <div class="inline time-row" id="timeRow">
+                <input type="time" id="start" step="60" aria-label="开始时间">
+                <span class="dash" id="timeDash">—</span>
+                <input type="time" id="end" step="60" aria-label="结束时间" hidden>
+                <span class="dur" id="dur"></span>
+              </div>
+              <p class="field-hint">事件可以是一瞬间，也可以是一段区间；跨零点按同一天计算时长。</p>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="title">标题</label>
+            <input type="text" id="title" maxlength="80" placeholder="例如：迎新宣传准备">
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="content">详情</label>
+            <textarea id="content" rows="5" maxlength="2000" placeholder="做了什么、谁参与、结果如何……支持换行"></textarea>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="status">状态标签</label>
+            <select id="status">
+              <option value="">不显示</option>
+              <option value="进行中">进行中</option>
+              <option value="筹备中">筹备中</option>
+              <option value="已完成">已完成</option>
+              <option value="待定">待定</option>
+              <option value="已取消">已取消</option>
+            </select>
+          </div>
+
+          <section class="vio-section" id="vioSection">
+            <div class="vio-head">
+              <div>
+                <h2>违纪记录</h2>
+                <p class="field-hint">可以留空；留空的日志不会在违纪汇总里出现。</p>
+              </div>
+              <button type="button" class="ghost small" id="btnAddVio">+ 添加一条</button>
+            </div>
+            <div class="vio-list" id="vioList">
+              <p class="vio-empty" id="vioEmpty">暂无违纪记录</p>
+            </div>
+          </section>
+
+          <div class="form-actions">
+            <button type="submit" class="primary" id="btnSave">保存并同步</button>
+            <button type="button" class="ghost" id="btnReset">清空表单</button>
+            <button type="button" class="danger ghost" id="btnDelete" hidden>删除这条</button>
+            <span class="kbd-hint">Ctrl + S 保存 · Ctrl + N 新建</span>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal" id="settingsModal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>设置</h2>
+        <button type="button" class="icon-btn" id="btnCloseSettings" aria-label="关闭">×</button>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="htmlDir">站点目录</label>
+        <div class="inline">
+          <input type="text" id="htmlDir" spellcheck="false">
+          <button type="button" class="ghost" id="btnPickDir">选择…</button>
+        </div>
+        <p class="field-hint">指向包含 log.html 的目录，保存后会写入 log.html 与 log.css。</p>
+      </div>
+
+      <div class="field">
+        <label class="field-label">Git</label>
+        <label class="check"><input type="checkbox" id="gitCommit"> 保存后自动 commit（只提交 log.html 与 log.css）</label>
+        <label class="check"><input type="checkbox" id="gitPush"> commit 后自动 push 到远程</label>
+        <label class="check"><input type="checkbox" id="gitInsecure"> 推送失败时允许跳过 TLS 证书校验</label>
+        <p class="field-hint">最后一项只在本机报 schannel / 证书吊销检查错误时才需要勾选，正常网络请保持关闭。</p>
+        <p class="field-hint" id="repoHint"></p>
+      </div>
+
+      <div class="field">
+        <label class="field-label">数据</label>
+        <p class="field-hint mono" id="dataPath"></p>
+        <div class="inline">
+          <button type="button" class="ghost small" id="btnRecover">从 log.html 恢复数据</button>
+          <button type="button" class="ghost small" id="btnReveal">打开数据目录</button>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="ver" id="verText"></span>
+        <button type="button" class="primary" id="btnSaveSettings">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toastWrap"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
