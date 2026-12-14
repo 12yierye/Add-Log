@@ -1,7 +1,7 @@
 {
   "name": "add-log",
-  "version": "1.0.0",
-  "description": "社团日志录入与同步工具：快速记录事件/违纪/自定义事件并生成站点 log.html",
+  "version": "2.0.0",
+  "description": "社团日志录入与同步工具：成员、违纪、附件、统计，一键生成站点 log.html",
   "main": "electron/main.js",
   "author": "12yierye",
   "license": "MIT",
@@ -9,28 +9,36 @@
   "scripts": {
     "start": "electron .",
     "preview": "node tools/preview.js",
-    "dist": "electron-builder --win portable"
+    "icon": "node build/make-icon.js",
+    "test": "node tools/smoke.js",
+    "dist": "node build/make-icon.js && electron-builder --win portable"
   },
   "devDependencies": {
     "electron": "^33.4.11",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "sharp": "^0.35.6"
   },
   "build": {
     "appId": "com.12yierye.addlog",
     "productName": "Add-Log",
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
+    "icon": "build/icon.png",
     "files": [
       "electron/**/*",
       "app/**/*",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

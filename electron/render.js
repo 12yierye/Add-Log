@@ -5,10 +5,10 @@
  *
  * 页面是「静态生成」的：不依赖前端 JS 拉数据，浏览器禁用脚本、直接双击打开、
  * 或者 nginx 静态托管都能正常显示。生成的同时会把整份数据以 JSON 内嵌在页面里，
- * 这样即使 data/logs.json 丢了，也能从 log.html 反向恢复。
+ * 这样即使数据文件丢了，也能从 log.html 反向恢复。
  */
 
-const { STATUS_TONES, sortEntries } = require('./store');
+const { STATUS_TONES, sortEntries, activeEntries, monthlyCounts, violationSummary } = require('./store');
 
 const MARK = '<!-- ADD-LOG:GENERATED -->';
 
@@ -43,7 +43,7 @@ function humanDuration(start, end) {
   const a = minutesOf(start);
   const b = minutesOf(end);
   if (a === null || b === null) return '';
-  let diff = b - a;
+  const diff = b - a;
   if (diff <= 0) return '';
   const h = Math.floor(diff / 60);
   const m = diff % 60;
@@ -53,8 +53,9 @@ function humanDuration(start, end) {
 }
 
 function monthLabel(dateStr) {
-  const [y, m] = dateStr.split('-');
-  return `${y} 年 ${Number(m)} 月`;
+  const [, m] = dateStr.split('-');
+  // 年份已经单独成组，这里只写月份，避免「2026 年」重复两遍
+  return `${Number(m)} 月`;
 }
 
 function weekday(dateStr) {
@@ -94,8 +95,11 @@ function renderViolationsInline(list) {
   const rows = list
     .map(v => {
       const parts = [];
-      if (v.member) parts.push(`<span class="vio-member">${esc(v.member)}</span>`);
-      else parts.push('<span class="vio-member vio-member-anon">未记名</span>');
+      parts.push(
+        v.member
+          ? `<span class="vio-member">${esc(v.member)}</span>`
+          : '<span class="vio-member vio-member-anon">未记名</span>'
+      );
       parts.push(`<span class="sev ${severityClass(v.level)}">${esc(v.level)}</span>`);
       if (v.action) parts.push(`<span class="vio-action">${esc(v.action)}</span>`);
       const note = v.note ? `<div class="vio-note">${paragraphs(v.note)}</div>` : '';
@@ -108,8 +112,30 @@ function renderViolationsInline(list) {
         </div>`;
 }
 
+function renderGallery(list) {
+  if (!list || !list.length) return '';
+  const shown = list.slice(0, 6);
+  const shots = shown
+    .map(
+      a => `        <a class="log-shot" href="${esc(a.file)}" target="_blank" rel="noopener">
+          <img src="${esc(a.file)}" alt="${esc(a.name)}" loading="lazy">
+        </a>`
+    )
+    .join('\n');
+  const more = list.length > shown.length ? `\n        <span class="log-shot-more">+${list.length - shown.length}</span>` : '';
+  return `<div class="log-gallery">
+${shots}${more}
+      </div>`;
+}
+
+function renderTags(tags) {
+  if (!tags || !tags.length) return '';
+  return `<div class="log-tags">${tags.map(t => `<span class="log-tag">#${esc(t)}</span>`).join('')}</div>`;
+}
+
 function renderEntry(entry) {
-  const kindClass = entry.kind === 'violation' ? 'kind-violation' : entry.kind === 'custom' ? 'kind-custom' : 'kind-event';
+  const kindClass =
+    entry.kind === 'violation' ? 'kind-violation' : entry.kind === 'custom' ? 'kind-custom' : 'kind-event';
   const tone = STATUS_TONES[entry.status] || 'gray';
   const statusTag = entry.status ? `<span class="tag ${tone}">${esc(entry.status)}</span>` : '';
   const dur = entry.timeMode === 'range' ? humanDuration(entry.start, entry.end) : '';
@@ -117,6 +143,8 @@ function renderEntry(entry) {
   const title = entry.title ? `<div class="log-title">${esc(entry.title)}</div>` : '';
   const content = entry.content ? `<div class="log-content">${paragraphs(entry.content)}</div>` : '';
   const vio = renderViolationsInline(entry.violations);
+  const gallery = renderGallery(entry.attachments);
+  const tags = renderTags(entry.tags);
   const wd = weekday(entry.date);
 
   return `      <div class="log-item ${kindClass}" data-id="${esc(entry.id)}">
@@ -126,6 +154,8 @@ function renderEntry(entry) {
         </div>
         ${title}
         ${content}
+        ${tags}
+        ${gallery}
         ${vio}
       </div>`;
 }
@@ -140,7 +170,14 @@ function renderTimeline(entries) {
   const sorted = sortEntries(entries);
   const chunks = [];
   let lastMonth = '';
+  let lastYear = '';
   for (const entry of sorted) {
+    const year = entry.date.slice(0, 4);
+    if (year !== lastYear) {
+      chunks.push(`      <div class="log-year" id="year-${esc(year)}"><span>${esc(year)}</span></div>`);
+      lastYear = year;
+      lastMonth = '';
+    }
     const month = monthLabel(entry.date);
     if (month !== lastMonth) {
       chunks.push(`      <div class="log-month"><span>${esc(month)}</span></div>`);
@@ -151,31 +188,18 @@ function renderTimeline(entries) {
   return chunks.join('\n');
 }
 
-function buildViolationSummary(entries) {
-  const all = [];
-  for (const entry of entries) {
-    for (const v of entry.violations || []) {
-      all.push({ ...v, date: entry.date, entryId: entry.id });
-    }
-  }
-  if (!all.length) return { html: '', count: 0, people: 0 };
+function renderYearNav(entries) {
+  const years = Array.from(new Set(entries.map(e => e.date.slice(0, 4)))).sort((a, b) => (a < b ? 1 : -1));
+  if (years.length < 2) return '';
+  const links = years
+    .map((y, i) => `<a class="log-year-link${i === 0 ? ' is-active' : ''}" href="#year-${esc(y)}">${esc(y)}</a>`)
+    .join('');
+  return `    <nav class="log-years">${links}</nav>\n`;
+}
 
-  const map = new Map();
-  for (const v of all) {
-    const name = v.member || '未记名';
-    if (!map.has(name)) map.set(name, { name, count: 0, levels: { 轻微: 0, 一般: 0, 严重: 0 }, last: '' });
-    const row = map.get(name);
-    row.count += 1;
-    row.levels[v.level] = (row.levels[v.level] || 0) + 1;
-    if (v.date > row.last) row.last = v.date;
-  }
-
-  const rows = Array.from(map.values()).sort((a, b) => {
-    if (b.count !== a.count) return b.count - a.count;
-    return a.name.localeCompare(b.name, 'zh-Hans-CN');
-  });
-
-  const items = rows
+function buildViolationSummary(summary) {
+  if (!summary.total) return '';
+  const items = summary.rows
     .map(r => {
       const levelChips = ['严重', '一般', '轻微']
         .filter(l => r.levels[l] > 0)
@@ -190,35 +214,77 @@ function buildViolationSummary(entries) {
     })
     .join('\n');
 
-  const html = `    <section class="vio-summary">
+  return `    <section class="vio-summary">
       <div class="vio-summary-head">
         <h3>违纪汇总</h3>
-        <span class="vio-summary-total">共 ${all.length} 条 · 涉及 ${rows.length} 人</span>
+        <span class="vio-summary-total">共 ${summary.total} 条 · 涉及 ${summary.rows.length} 人</span>
       </div>
       <div class="vio-summary-list">
 ${items}
       </div>
     </section>
 `;
-  return { html, count: all.length, people: rows.length };
+}
+
+/** 近 6 个月记录数的小柱状图，纯内联 SVG，不依赖脚本 */
+function renderTrend(entries) {
+  const data = monthlyCounts(entries, 6);
+  if (!entries.length) return '';
+  const max = Math.max(1, ...data.map(d => d.count));
+  const width = 420;
+  const height = 96;
+  const gap = 14;
+  const slot = (width - gap * (data.length - 1)) / data.length;
+  // 柱子别做得像色块：最宽 40，整组居中
+  const barWidth = Math.min(40, slot);
+  const offset = (width - (barWidth * data.length + gap * (data.length - 1))) / 2;
+  const baseY = height - 18;
+
+  const bars = data
+    .map((d, i) => {
+      const h = d.count ? Math.max(4, Math.round((d.count / max) * 62)) : 2;
+      const x = offset + i * (barWidth + gap);
+      const y = baseY - h;
+      const fill = d.count ? '#1a73e8' : '#e3e8f0';
+      const label = `<text x="${(x + barWidth / 2).toFixed(1)}" y="${baseY + 14}" text-anchor="middle" font-size="11" fill="#9aa0a6">${d.label}</text>`;
+      const count = d.count
+        ? `<text x="${(x + barWidth / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="10" fill="#5f6368">${d.count}</text>`
+        : '';
+      return `      <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barWidth.toFixed(1)}" height="${h}" rx="4" fill="${fill}"></rect>
+      ${label}
+      ${count}`;
+    })
+    .join('\n');
+
+  return `    <section class="log-trend">
+      <div class="log-trend-head"><h3>近 6 个月</h3><span>按月统计的记录数</span></div>
+      <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}" role="img" aria-label="近六个月记录数">
+${bars}
+      </svg>
+    </section>
+`;
 }
 
 function renderLogHtml(store, options = {}) {
-  const entries = Array.isArray(store.entries) ? store.entries : [];
-  const summary = buildViolationSummary(entries);
-  const latest = entries.reduce((acc, e) => (e.updatedAt && e.updatedAt > acc ? e.updatedAt : acc), '');
-  const statEntries = entries.length;
+  const all = Array.isArray(store.entries) ? store.entries : [];
+  const entries = activeEntries(all);
+  const summary = violationSummary(all);
+  // 这次生成的时间：概览、页脚、内嵌数据统一用它
+  const generatedAt = options.now || new Date().toISOString();
   const payload = {
-    schema: store.schema || 1,
-    updatedAt: store.updatedAt || new Date().toISOString(),
-    entries
+    schema: store.schema || 2,
+    updatedAt: generatedAt,
+    members: store.members || [],
+    entries: all
   };
   const json = JSON.stringify(payload).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
 
   const overview = `    <div class="log-overview">
-      <div class="log-stat"><span class="log-stat-num">${statEntries}</span><span class="log-stat-label">条记录</span></div>
-      <div class="log-stat"><span class="log-stat-num">${summary.count}</span><span class="log-stat-label">条违纪</span></div>
-      <div class="log-stat log-stat-wide"><span class="log-stat-num">${esc(localStamp(options.now || latest) || localStamp(new Date().toISOString()))}</span><span class="log-stat-label">最近更新</span></div>
+      <div class="log-stat"><span class="log-stat-num">${entries.length}</span><span class="log-stat-label">条记录</span></div>
+      <div class="log-stat"><span class="log-stat-num">${summary.total}</span><span class="log-stat-label">条违纪</span></div>
+      <div class="log-stat log-stat-wide"><span class="log-stat-num">${esc(
+        localStamp(generatedAt)
+      )}</span><span class="log-stat-label">最近更新</span></div>
     </div>
 
 `;
@@ -229,6 +295,7 @@ function renderLogHtml(store, options = {}) {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>社团日志</title>
+    <link rel="icon" type="image/png" href="log-icon.png">
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="log.css">
     <meta name="generator" content="Add-Log">
@@ -240,7 +307,7 @@ function renderLogHtml(store, options = {}) {
         <h2>社团日志</h2>
         <p class="subtitle">记录我们的每一个足迹</p>
 
-${overview}${summary.html}    <div class="timeline">
+${overview}${renderTrend(all)}${buildViolationSummary(summary)}${renderYearNav(entries)}    <div class="timeline">
 ${renderTimeline(entries)}
     </div>
 
@@ -264,7 +331,7 @@ function buildLogCss() {
 .page-log .log-overview {
     display: flex;
     gap: 10px;
-    margin-bottom: 22px;
+    margin-bottom: 14px;
     padding: 14px 16px;
     background: #f7f9fc;
     border: 1px solid #e8ecf3;
@@ -302,6 +369,34 @@ function buildLogCss() {
 }
 
 .page-log .log-stat-label {
+    font-size: 12px;
+    color: #9aa0a6;
+}
+
+/* ---------- 趋势图 ---------- */
+.page-log .log-trend {
+    margin-bottom: 22px;
+    padding: 14px 16px 6px;
+    background: #fff;
+    border: 1px solid #e8ecf3;
+    border-radius: 10px;
+}
+
+.page-log .log-trend-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.page-log .log-trend-head h3 {
+    font-size: 13px;
+    font-weight: 700;
+    color: #3c4043;
+    letter-spacing: 0.5px;
+}
+
+.page-log .log-trend-head span {
     font-size: 12px;
     color: #9aa0a6;
 }
@@ -377,7 +472,53 @@ function buildLogCss() {
     white-space: nowrap;
 }
 
-/* ---------- 月份分组 ---------- */
+/* ---------- 年份导航 ---------- */
+.page-log .log-years {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+}
+
+.page-log .log-year-link {
+    padding: 5px 14px;
+    border-radius: 20px;
+    background: #f1f4f9;
+    color: #5b6b82;
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.2s, color 0.2s;
+}
+
+.page-log .log-year-link:hover,
+.page-log .log-year-link.is-active {
+    background: #1a73e8;
+    color: #fff;
+}
+
+/* ---------- 年份与月份分组 ---------- */
+.page-log .log-year {
+    position: relative;
+    margin: 22px 0 10px -24px;
+    line-height: 1;
+}
+
+.page-log .log-year:first-child {
+    margin-top: 4px;
+}
+
+.page-log .log-year span {
+    display: inline-block;
+    padding: 5px 14px;
+    background: #e8f0fe;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #1a73e8;
+    letter-spacing: 1px;
+}
+
 .page-log .log-month {
     position: relative;
     margin: 10px 0 14px -24px;
@@ -494,6 +635,64 @@ function buildLogCss() {
     color: #5f6368;
     line-height: 1.7;
     word-break: break-word;
+}
+
+/* ---------- 标签 ---------- */
+.page-log .log-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.page-log .log-tag {
+    padding: 2px 9px;
+    background: #f1f4f9;
+    border-radius: 20px;
+    font-size: 11.5px;
+    color: #5b6b82;
+}
+
+/* ---------- 附件相册 ---------- */
+.page-log .log-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    gap: 8px;
+    margin-top: 12px;
+    align-items: start;
+}
+
+.page-log .log-shot {
+    position: relative;
+    display: block;
+    aspect-ratio: 4 / 3;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #eef2f8;
+    border: 1px solid #e8ecf3;
+}
+
+.page-log .log-shot img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 0.25s;
+}
+
+.page-log .log-shot:hover img {
+    transform: scale(1.04);
+}
+
+.page-log .log-shot-more {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 4 / 3;
+    border-radius: 8px;
+    background: #f1f4f9;
+    color: #5b6b82;
+    font-size: 13px;
+    font-weight: 600;
 }
 
 /* ---------- 卡片内的违纪记录 ---------- */
@@ -641,6 +840,10 @@ function buildLogCss() {
     .page-log .vio-person-last {
         margin-left: 0;
         width: 100%;
+    }
+
+    .page-log .log-gallery {
+        grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
     }
 }
 `;

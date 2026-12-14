@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2b30"/>
+      <stop offset="0.55" stop-color="#1b1c20"/>
+      <stop offset="1" stop-color="#0f1012"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#e8b877" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#d8a35c" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#d8a35c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 圆角底板 -->
+  <rect width="1024" height="1024" rx="232" fill="url(#bg)"/>
+  <rect x="10" y="10" width="1004" height="1004" rx="224" fill="url(#sheen)"/>
+  <rect x="9" y="9" width="1006" height="1006" rx="225" fill="none" stroke="#54555d" stroke-opacity="0.55" stroke-width="5"/>
+
+  <!-- 时间轴 -->
+  <rect x="286" y="196" width="28" height="632" rx="14" fill="#d8a35c" fill-opacity="0.30"/>
+  <rect x="286" y="196" width="28" height="316" rx="14" fill="#d8a35c" fill-opacity="0.34"/>
+
+  <!-- 中心记录点光晕 -->
+  <circle cx="300" cy="512" r="196" fill="url(#glow)"/>
+
+  <!-- 三条记录 -->
+  <rect x="430" y="274" width="300" height="52" rx="26" fill="#4b4c54"/>
+  <rect x="430" y="486" width="392" height="52" rx="26" fill="#63646d"/>
+  <rect x="430" y="698" width="252" height="52" rx="26" fill="#43444b"/>
+
+  <!-- 记录点 -->
+  <circle cx="300" cy="300" r="62" fill="#15161a"/>
+  <circle cx="300" cy="300" r="62" fill="none" stroke="#c98f4b" stroke-width="22"/>
+
+  <circle cx="300" cy="512" r="104" fill="#15161a"/>
+  <circle cx="300" cy="512" r="86" fill="#e8b877"/>
+  <circle cx="300" cy="512" r="86" fill="none" stroke="#f6d7a8" stroke-opacity="0.45" stroke-width="6"/>
+
+  <circle cx="300" cy="724" r="62" fill="#15161a"/>
+  <circle cx="300" cy="724" r="62" fill="none" stroke="#c98f4b" stroke-width="22"/>
+</svg>

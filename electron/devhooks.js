@@ -30,6 +30,7 @@ const E2E_SCRIPT = `(async () => {
   setVal('end', '18:30');
   setVal('title', '端到端测试事件');
   setVal('content', '第一行\\n第二行');
+  setVal('tags', '自动化 测试');
   const status = document.getElementById('status');
   status.value = '进行中';
   status.dispatchEvent(new Event('change', { bubbles: true }));
@@ -50,6 +51,16 @@ const E2E_SCRIPT = `(async () => {
 function attach(win, app) {
   if (!process.env.ADD_LOG_CAPTURE) return;
 
+  win.webContents.on('console-message', (_e, level, message) => {
+    console.log('[renderer:' + level + ']', message);
+  });
+  win.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[renderer] gone', details);
+  });
+  win.webContents.on('did-fail-load', (_e, code, desc) => {
+    console.error('[renderer] fail-load', code, desc);
+  });
+
   win.webContents.once('did-finish-load', async () => {
     let e2eResult = null;
     try {
@@ -63,8 +74,28 @@ function attach(win, app) {
           `document.querySelector('.editor-scroll').scrollTop = ${scroll}`
         );
       }
+      const view = process.env.ADD_LOG_VIEW;
+      if (view) {
+        await win.webContents.executeJavaScript(
+          `(document.querySelector('.rail-btn[data-view="${view}"]') || {click(){}}).click()`
+        );
+        await delay(350);
+      }
+      const openIndex = process.env.ADD_LOG_OPEN_INDEX;
+      if (openIndex !== undefined) {
+        await win.webContents.executeJavaScript(
+          `(document.querySelectorAll('.entry-card')[${Number(openIndex)}] || {click(){}}).click()`
+        );
+        await delay(400);
+      }
       await delay(450);
-      const image = await win.webContents.capturePage();
+      // capturePage 偶尔会拿到空图（窗口还没完成首帧），重试几次
+      let image = await win.webContents.capturePage();
+      for (let i = 0; i < 5 && image.isEmpty(); i++) {
+        await delay(400);
+        image = await win.webContents.capturePage();
+      }
+      if (image.isEmpty()) throw new Error('capturePage 返回空图');
       fs.writeFileSync(process.env.ADD_LOG_CAPTURE, image.toPNG());
       console.log('[capture] saved', process.env.ADD_LOG_CAPTURE);
     } catch (err) {
