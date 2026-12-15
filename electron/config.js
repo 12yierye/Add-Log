@@ -60,7 +60,6 @@ function defaultConfig() {
   return {
     activeDir: DEFAULT_HTML_DIR,
     sites: [makeSiteEntry(DEFAULT_HTML_DIR, '资源机站点')],
-    git: Object.assign({}, DEFAULT_GIT),
     window: { width: 1280, height: 860 }
   };
 }
@@ -116,7 +115,8 @@ function loadConfig() {
     config.activeDir = path.resolve(config.activeDir);
   }
 
-  config.git = Object.assign({}, DEFAULT_GIT, config.git || {});
+  // 运行时不再碰 git：旧配置里遗留的 git 字段直接丢弃
+  delete config.git;
   return config;
 }
 
@@ -182,7 +182,6 @@ function logCssPath(dir) {
 
 module.exports = {
   DEFAULT_HTML_DIR,
-  DEFAULT_GIT,
   baseDir,
   dataDir,
   configPath,

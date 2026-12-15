@@ -7,7 +7,6 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu, nativeImage } = requir
 const cfg = require('./config');
 const store = require('./store');
 const sync = require('./sync');
-const git = require('./git');
 const attachments = require('./attachments');
 const exporter = require('./exporter');
 
@@ -52,11 +51,6 @@ function createWindow() {
   });
 }
 
-function summarize(entry) {
-  const title = entry.title || entry.date || '';
-  return title.length > 18 ? title.slice(0, 18) + '…' : title;
-}
-
 function buildListPayload(dir) {
   const config = cfg.loadConfig();
   const target = dir || config.activeDir;
@@ -77,8 +71,6 @@ function buildListPayload(dir) {
     }),
     updatedAt: data.updatedAt,
     source: bootCache.get(target) || 'local',
-    isRepo: git.isRepo(target),
-    git: config.git,
     sites: config.sites,
     paths: {
       html: cfg.logHtmlPath(target),
@@ -95,11 +87,11 @@ function buildListPayload(dir) {
   };
 }
 
-/** 写入 + git，返回给界面的统一结构 */
-function commitWrite(dir, commitMessage) {
+/** 写文件，返回给界面的统一结构（只写文件，不做任何版本控制操作） */
+function writeAndList(dir) {
   const data = store.loadStore(dir);
-  const result = sync.writeSite(data, { dir, commitMessage });
-  return { sync: { ok: result.ok, errors: result.errors, backup: result.backup, git: result.git }, list: buildListPayload(dir) };
+  const result = sync.writeSite(data, { dir });
+  return { sync: { ok: result.ok, errors: result.errors, backup: result.backup }, list: buildListPayload(dir) };
 }
 
 function registerIpc() {
@@ -188,7 +180,7 @@ function registerIpc() {
       const dir = currentDir();
       const existing = input && input.id ? store.loadStore(dir).entries.find(e => e.id === input.id) : null;
       const { entry } = store.upsertEntry(dir, input);
-      const result = commitWrite(dir, existing ? `log: 修改「${summarize(entry)}」` : `log: 新增「${summarize(entry)}」`);
+      const result = writeAndList(dir);
       return ok(Object.assign({ entry, isEdit: !!existing }, result));
     } catch (err) {
       return fail(err);
@@ -201,7 +193,7 @@ function registerIpc() {
       const target = store.loadStore(dir).entries.find(e => e.id === id);
       const { removed } = store.deleteEntry(dir, id);
       if (!removed) return fail('没有找到这条记录');
-      const result = commitWrite(dir, `log: 移入回收站「${summarize(target || {})}」`);
+      const result = writeAndList(dir);
       return ok(result);
     } catch (err) {
       return fail(err);
@@ -214,7 +206,7 @@ function registerIpc() {
       const target = store.loadStore(dir).entries.find(e => e.id === id);
       const { restored } = store.restoreEntry(dir, id);
       if (!restored) return fail('这条记录不在回收站里');
-      return ok(commitWrite(dir, `log: 恢复「${summarize(target || {})}」`));
+      return ok(writeAndList(dir));
     } catch (err) {
       return fail(err);
     }
@@ -227,7 +219,7 @@ function registerIpc() {
       const { purged, files } = store.purgeEntry(dir, id);
       if (!purged) return fail('没有找到这条记录');
       attachments.removeMany(dir, files);
-      return ok(commitWrite(dir, `log: 彻底删除「${summarize(target || {})}」`));
+      return ok(writeAndList(dir));
     } catch (err) {
       return fail(err);
     }
@@ -238,7 +230,7 @@ function registerIpc() {
       const dir = currentDir();
       const { purged, files } = store.emptyTrash(dir);
       attachments.removeMany(dir, files);
-      return ok(Object.assign({ purged }, commitWrite(dir, `log: 清空回收站（${purged} 条）`)));
+      return ok(Object.assign({ purged }, writeAndList(dir)));
     } catch (err) {
       return fail(err);
     }
@@ -355,9 +347,9 @@ function registerIpc() {
     try {
       const dir = currentDir();
       const data = store.loadStore(dir);
-      const result = sync.writeSite(data, { dir, commitMessage: `log: 重新生成社团日志（${data.entries.length} 条）` });
+      const result = sync.writeSite(data, { dir });
       return ok({
-        sync: { ok: result.ok, errors: result.errors, backup: result.backup, git: result.git },
+        sync: { ok: result.ok, errors: result.errors, backup: result.backup },
         list: buildListPayload(dir)
       });
     } catch (err) {

@@ -1,8 +1,9 @@
 # Add-Log
 
-社团日志的桌面工具：填表即写进资源机站点的 `log.html`，自动排版、可选自动 commit / push。
+社团日志的桌面工具：填表即写进资源机站点的 `log.html`，自动排版。
 
-配套站点仓库：`12yierye/Resources-Site`（`I:\nginx-1.30.4\html`）。
+写入目标：`I:\nginx-1.30.4\html`。应用只负责读写文件，**不执行任何 git 操作**；
+站点目录的版本管理由维护者自行决定。本仓库（`12yierye/Add-Log`）只存放应用源码。
 
 ## 功能
 
@@ -38,7 +39,7 @@ start.bat
 
 :: 打包便携版（会先重新生成图标）
 npm run dist
-:: 产物：dist\Add-Log-2.0.0-portable.exe
+:: 产物：dist\Add-Log-2.1.0-portable.exe
 ```
 
 便携版把 `data/` 放在 exe 同级目录，整个文件夹拷走就能继续用。
@@ -69,16 +70,15 @@ Add-Log/
 │  ├─ store.js           数据模型（schema 2）与增删改查
 │  ├─ attachments.js     图片压缩、落盘、安全删除
 │  ├─ render.js          log.html / log.css 生成器
-│  ├─ sync.js            写盘流水线（备份 → 写入 → git）
+│  ├─ sync.js            写盘流水线（备份 → 原子写入）
 │  ├─ exporter.js        Markdown / CSV / JSON
-│  ├─ git.js             commit / push
 │  └─ devhooks.js        仅自检用（截图、填表、切视图）
 ├─ tools/
 │  ├─ preview.js         离线渲染预览页
 │  ├─ demo-env.js        生成隔离的演示站点 + 演示数据目录
 │  └─ smoke.js           45 项断言
 └─ data/                 运行时数据（已 gitignore）
-   ├─ config.json        站点列表、git 开关
+   ├─ config.json        站点列表、窗口尺寸
    ├─ sites/<目录名>-<hash>/logs.json
    ├─ sites/.../logs.prev.json
    └─ backups/           接管前的旧 log.html 备份
@@ -128,7 +128,8 @@ Add-Log/
 1. 检查目标目录
 2. 旧 `log.html` 若无生成标记，先备份到 `data/backups/`（不放在 web 根目录，避免被直接访问）
 3. 原子写入 `log.css`、`log.html`、`log-icon.png`
-4. 按设置 `git add log.html log.css log-icon.png` → `commit` → `push`
+
+保存/删除/恢复都只做这三步。应用不调用 git，也不会提交、推送任何东西。
 
 `log.html` 是静态生成的：不依赖前端取数，双击打开 / nginx 托管 / 禁用 JS 都能正常显示；整份数据（含回收站条目、成员）以 JSON 内嵌在页面底部，可反向恢复。
 
@@ -149,8 +150,6 @@ Add-Log/
 
 | 现象 | 处理 |
 | --- | --- |
-| `git push` 报 `schannel: CRYPT_E_NO_REVOCATION_CHECK` | 设置里勾选「推送失败时允许跳过 TLS 证书校验」 |
-| push 认证失败 | 命令行手动 `git push` 一次，让凭据管理器记住账号 |
 | 附件没显示 | 确认站点目录下存在 `images/log/<entryId>/`，且 nginx 能读到 |
 | 页面没变化 | 浏览器强刷；确认 nginx 指向的就是这个目录 |
 | 启动即报错 | 检查 `data/config.json` 里的 `activeDir` 是否还存在 |

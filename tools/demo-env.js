@@ -157,7 +157,6 @@ async function main() {
       {
         activeDir: SITE.replace(/\\/g, '/'),
         sites: [{ dir: SITE.replace(/\\/g, '/'), name: '演示站点', addedAt: new Date().toISOString() }],
-        git: { commit: false, push: false, remote: 'origin', insecureSsl: false },
         window: { width: 1280, height: 860 }
       },
       null,

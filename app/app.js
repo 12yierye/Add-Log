@@ -21,8 +21,6 @@
     summary: { entries: 0, violations: 0, levels: { 轻微: 0, 一般: 0, 严重: 0 }, members: 0, trash: 0 },
     sites: [],
     activeDir: '',
-    isRepo: false,
-    git: {},
     paths: {},
     editingId: null,
     draftId: null,
@@ -177,14 +175,9 @@
   }
 
   function describeSync(sync) {
-    if (!sync) return { text: '仅写入文件', tone: '' };
+    if (!sync) return { text: '已写入 log.html', tone: 'ok' };
     if (sync.errors && sync.errors.length) return { text: sync.errors[0], tone: 'bad' };
-    if (sync.git && sync.git.pushed) {
-      return { text: sync.git.tlsFallback ? '已提交并推送（跳过 TLS 校验）' : '已提交并推送', tone: 'ok' };
-    }
-    if (sync.git && sync.git.committed) return { text: '已提交，未推送', tone: 'warn' };
-    if (sync.git && sync.git.message) return { text: sync.git.message, tone: 'ok' };
-    if (sync.backup) return { text: '已同步（旧文件已备份）', tone: 'warn' };
+    if (sync.backup) return { text: '已写入（旧文件已备份）', tone: 'warn' };
     return { text: '已写入 log.html', tone: 'ok' };
   }
 
@@ -521,8 +514,6 @@
     state.summary = list.summary || state.summary;
     state.sites = list.sites || state.sites;
     state.activeDir = list.dir || state.activeDir;
-    state.isRepo = !!list.isRepo;
-    state.git = list.git || state.git;
     state.paths = list.paths || state.paths;
 
     fillMemberDatalist();
@@ -542,7 +533,7 @@
     const info = describeSync(data.sync);
     setSyncState(`${info.text} · ${formatStamp(data.list.updatedAt)}`, info.tone === 'ok' ? 'ok' : info.tone === 'bad' ? 'bad' : 'warn');
     if (data.sync && data.sync.errors && data.sync.errors.length) {
-      toast(data.sync.errors.join('；'), 'err', '文件已写入，但 git 出错');
+      toast(data.sync.errors.join('；'), 'err', '文件写入有问题');
     }
     return info;
   }
@@ -873,12 +864,6 @@
 
   function openSettings() {
     el('siteDir').value = state.activeDir;
-    el('gitCommit').checked = !!(state.git && state.git.commit);
-    el('gitPush').checked = !!(state.git && state.git.push);
-    el('gitInsecure').checked = !!(state.git && state.git.insecureSsl);
-    el('repoHint').textContent = state.isRepo
-      ? '已检测到 git 仓库，提交范围仅限 log.html / log.css / log-icon.png。'
-      : '当前目录不是 git 仓库，仍然会写入文件，只是不会提交。';
     el('dataPath').textContent = state.paths.data || '';
     renderSettingsSites();
     el('settingsModal').hidden = false;
@@ -903,13 +888,12 @@
 
   async function saveSettings() {
     const dir = el('siteDir').value.trim();
-    const git = {
-      commit: el('gitCommit').checked,
-      push: el('gitPush').checked,
-      insecureSsl: el('gitInsecure').checked
-    };
 
-    if (dir && dir !== state.activeDir) {
+    if (!dir) {
+      toast('站点目录不能为空', 'err');
+      return;
+    }
+    if (dir !== state.activeDir) {
       const res = await api.sites.add(dir, null);
       if (!res.ok) {
         toast(res.error, 'err', '切换目录失败');
@@ -918,12 +902,6 @@
       applyList(res.data.list);
     }
 
-    const res = await api.saveConfig({ git });
-    if (!res.ok) {
-      toast(res.error, 'err', '保存失败');
-      return;
-    }
-    state.git = res.data.git;
     el('settingsModal').hidden = true;
     toast('设置已保存', 'ok');
   }
@@ -946,11 +924,10 @@
       empty: '全新开始'
     }[list.source] || '本地数据';
 
-    if (!list.isRepo) {
-      setSyncState(`${list.entries.length} 条 · ${sourceText} · 非 git 目录`, 'warn');
-    } else {
-      setSyncState(`${list.entries.length} 条 · ${sourceText} · ${formatStamp(list.updatedAt)}`, list.source === 'empty' ? 'warn' : 'ok');
-    }
+    setSyncState(
+      `${list.entries.length} 条 · ${sourceText} · ${formatStamp(list.updatedAt)}`,
+      list.source === 'empty' ? 'warn' : 'ok'
+    );
 
     if (list.source === 'legacy') {
       toast('检测到原来的手写 log.html，已把条目导入并备份原文件。', 'ok', '首次接管');

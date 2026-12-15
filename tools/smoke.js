@@ -41,7 +41,7 @@ check('导入旧条目', boot.store.entries.length >= 1, `${boot.store.entries.l
 check('导入标题正确', boot.store.entries[0].title === '迎新宣传准备', boot.store.entries[0].title);
 
 /* 2. 写入 */
-const first = sync.writeSite(boot.store, { dir: site, git: { commit: false } });
+const first = sync.writeSite(boot.store, { dir: site });
 check('写入成功', first.ok, first.errors.join(';'));
 check('生成 log.css', fs.existsSync(path.join(site, 'log.css')));
 check('生成 favicon', fs.existsSync(path.join(site, 'log-icon.png')));
@@ -80,7 +80,7 @@ check('标签已保存', added.entry.tags.length === 2);
 check('附件已保存', added.entry.attachments.length === 1);
 
 /* 5. 再写一次，检查渲染 */
-sync.writeSite(store.loadStore(site), { dir: site, git: { commit: false } });
+sync.writeSite(store.loadStore(site), { dir: site });
 const html2 = fs.readFileSync(path.join(site, 'log.html'), 'utf8');
 check('页面含新条目', html2.includes('冒烟测试事件'));
 check('时间区间渲染', html2.includes('16:40') && html2.includes('18:30'));
@@ -110,13 +110,13 @@ check('内嵌成员可解析', !!recovered && recovered.members.length >= 2);
 const del = store.deleteEntry(site, added.entry.id);
 check('软删除成功', del.removed === 1);
 check('回收站里有记录', store.trashedEntries(store.loadStore(site).entries).length === 1);
-sync.writeSite(store.loadStore(site), { dir: site, git: { commit: false } });
+sync.writeSite(store.loadStore(site), { dir: site });
 const html3 = fs.readFileSync(path.join(site, 'log.html'), 'utf8');
 check('回收站条目不进页面', !visible(html3).includes('冒烟测试事件'));
 check('内嵌数据仍保留回收站条目', html3.includes('冒烟测试事件'));
 
 store.restoreEntry(site, added.entry.id);
-sync.writeSite(store.loadStore(site), { dir: site, git: { commit: false } });
+sync.writeSite(store.loadStore(site), { dir: site });
 const html4 = fs.readFileSync(path.join(site, 'log.html'), 'utf8');
 check('恢复后回到页面', visible(html4).includes('冒烟测试事件'));
 
@@ -131,7 +131,7 @@ store.upsertEntry(site, {
   timeMode: 'allday',
   title: '去年的活动'
 });
-sync.writeSite(store.loadStore(site), { dir: site, git: { commit: false } });
+sync.writeSite(store.loadStore(site), { dir: site });
 const html5 = fs.readFileSync(path.join(site, 'log.html'), 'utf8');
 check('出现年份锚点', html5.includes('id="year-2026"') && html5.includes('id="year-2025"'));
 check('出现年份导航', html5.includes('class="log-years"'));
@@ -163,7 +163,7 @@ store.upsertEntry(site, {
   title: '<img src=x onerror=alert(1)>',
   content: '</script><b>x</b>'
 });
-sync.writeSite(store.loadStore(site), { dir: site, git: { commit: false } });
+sync.writeSite(store.loadStore(site), { dir: site });
 const html6 = fs.readFileSync(path.join(site, 'log.html'), 'utf8');
 check('标题被转义', html6.includes('&lt;img src=x onerror=alert(1)&gt;'));
 check('脚本闭合被转义', !visible(html6).includes('<b>x</b>'));

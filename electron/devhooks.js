@@ -64,6 +64,17 @@ function attach(win, app) {
   win.webContents.once('did-finish-load', async () => {
     let e2eResult = null;
     try {
+      // 等首屏数据就绪，否则后续的点击/截图会跑在 boot 之前
+      await win.webContents.executeJavaScript(
+        `(async () => {
+          for (let i = 0; i < 100; i++) {
+            if (document.body.dataset.ready === '1') return true;
+            await new Promise(r => setTimeout(r, 50));
+          }
+          return false;
+        })()`,
+        true
+      );
       if (process.env.ADD_LOG_E2E) {
         e2eResult = await win.webContents.executeJavaScript(E2E_SCRIPT, true);
         console.log('[e2e] sync state:', e2eResult);
@@ -80,6 +91,13 @@ function attach(win, app) {
           `(document.querySelector('.rail-btn[data-view="${view}"]') || {click(){}}).click()`
         );
         await delay(350);
+      }
+      const clickSel = process.env.ADD_LOG_CLICK;
+      if (clickSel) {
+        await win.webContents.executeJavaScript(
+          `(document.querySelector(${JSON.stringify(clickSel)}) || {click(){}}).click()`
+        );
+        await delay(300);
       }
       const openIndex = process.env.ADD_LOG_OPEN_INDEX;
       if (openIndex !== undefined) {

@@ -288,15 +288,7 @@
           <input type="text" id="siteDir" spellcheck="false">
           <button type="button" class="ghost" id="btnPickDir">选择…</button>
         </div>
-        <p class="field-hint">指向包含 log.html 的目录，保存后会写入 log.html / log.css / log-icon.png。</p>
-      </div>
-
-      <div class="field">
-        <label class="field-label">Git</label>
-        <label class="check"><input type="checkbox" id="gitCommit"> 保存后自动 commit（只提交日志页相关文件）</label>
-        <label class="check"><input type="checkbox" id="gitPush"> commit 后自动 push 到远程</label>
-        <label class="check"><input type="checkbox" id="gitInsecure"> 推送失败时允许跳过 TLS 证书校验</label>
-        <p class="field-hint" id="repoHint"></p>
+        <p class="field-hint">指向包含 log.html 的目录。日志保存后只会写入 log.html / log.css / log-icon.png，不会执行任何 git 操作。</p>
       </div>
 
       <div class="field">

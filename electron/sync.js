@@ -5,7 +5,8 @@
  *   1. 检查目标目录
  *   2. 旧 log.html 若不是本工具生成的，先备份一份
  *   3. 原子写入 log-icon.png / log.css / log.html
- *   4. 按设置提交 / 推送
+ *
+ * 这里只负责写文件，不碰 git：站点目录的版本管理由维护者自己决定。
  */
 
 const fs = require('fs');
@@ -13,7 +14,6 @@ const path = require('path');
 const cfg = require('./config');
 const store = require('./store');
 const render = require('./render');
-const git = require('./git');
 
 function stamp() {
   const d = new Date();
@@ -100,7 +100,7 @@ function writeIcon(htmlDir, result) {
 function writeSite(dataStore, options = {}) {
   const config = cfg.loadConfig();
   const htmlDir = options.htmlDir || options.dir || config.activeDir;
-  const result = { ok: false, htmlPath: '', cssPath: '', iconPath: '', backup: '', git: null, errors: [] };
+  const result = { ok: false, htmlPath: '', cssPath: '', iconPath: '', backup: '', errors: [] };
 
   if (!htmlDir || !fs.existsSync(htmlDir)) {
     result.errors.push(`目标目录不存在：${htmlDir}`);
@@ -143,16 +143,6 @@ function writeSite(dataStore, options = {}) {
   }
 
   result.ok = true;
-
-  const gitCfg = Object.assign({}, config.git, options.git || {});
-  if (gitCfg.commit) {
-    const message = options.commitMessage || `log: 更新社团日志（${dataStore.entries.length} 条）`;
-    result.git = git.commitAndPush(htmlDir, ['log.html', 'log.css', 'log-icon.png'], message, {
-      push: !!gitCfg.push,
-      remote: gitCfg.remote || 'origin',
-      allowInsecureSsl: !!gitCfg.insecureSsl
-    });
-  }
   return result;
 }
 
