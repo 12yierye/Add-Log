@@ -56,12 +56,17 @@ function buildListPayload(dir) {
   const target = dir || config.activeDir;
   const data = store.loadStore(target);
   const members = data.members || [];
-  const summary = store.violationSummary(data.entries);
+  const summary = store.violationSummary(data.violations || []);
+  const trash = [
+    ...store.trashedEntries(data.entries).map(item => Object.assign({}, item, { recordType: 'entry' })),
+    ...store.trashedViolations(data.violations).map(item => Object.assign({}, item, { recordType: 'violation' }))
+  ].sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || '')));
 
   return {
     dir: target,
     entries: store.sortEntries(store.activeEntries(data.entries)),
-    trash: store.trashedEntries(data.entries),
+    violations: store.sortViolations(store.activeViolations(data.violations)),
+    trash,
     members: members.map(m => {
       const row = summary.rows.find(r => r.name === m.name);
       return Object.assign({}, m, {
@@ -75,6 +80,7 @@ function buildListPayload(dir) {
     paths: {
       html: cfg.logHtmlPath(target),
       css: cfg.logCssPath(target),
+      json: cfg.logDataPath(target),
       data: store.storePath(target)
     },
     summary: {
@@ -82,7 +88,7 @@ function buildListPayload(dir) {
       violations: summary.total,
       levels: summary.levels,
       members: members.length,
-      trash: store.trashedEntries(data.entries).length
+      trash: trash.length
     }
   };
 }
@@ -173,7 +179,8 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('logs:newId', () => ok(store.makeId()));
+  ipcMain.handle('logs:newId', () => ok(store.makeId('lg')));
+  ipcMain.handle('violations:newId', () => ok(store.makeId('vio')));
 
   ipcMain.handle('logs:save', (_e, input) => {
     try {
@@ -225,6 +232,53 @@ function registerIpc() {
     }
   });
 
+  /* ---------- 独立违纪记录 ---------- */
+
+  ipcMain.handle('violations:save', (_e, input) => {
+    try {
+      const dir = currentDir();
+      const existing = input && input.id ? store.loadStore(dir).violations.find(v => v.id === input.id) : null;
+      const { violation } = store.upsertViolation(dir, input);
+      const result = writeAndList(dir);
+      return ok(Object.assign({ violation, isEdit: !!existing }, result));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('violations:delete', (_e, id) => {
+    try {
+      const dir = currentDir();
+      const { removed } = store.deleteViolation(dir, id);
+      if (!removed) return fail('没有找到这条违纪记录');
+      return ok(writeAndList(dir));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('violations:restore', (_e, id) => {
+    try {
+      const dir = currentDir();
+      const { restored } = store.restoreViolation(dir, id);
+      if (!restored) return fail('这条违纪记录不在回收站里');
+      return ok(writeAndList(dir));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('violations:purge', (_e, id) => {
+    try {
+      const dir = currentDir();
+      const { purged } = store.purgeViolation(dir, id);
+      if (!purged) return fail('没有找到这条违纪记录');
+      return ok(writeAndList(dir));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   ipcMain.handle('trash:empty', () => {
     try {
       const dir = currentDir();
@@ -239,9 +293,9 @@ function registerIpc() {
   ipcMain.handle('logs:recover', () => {
     try {
       const dir = currentDir();
-      const embedded = sync.readEmbeddedStore(dir);
-      if (!embedded) return fail('log.html 里没有可恢复的数据');
-      const saved = store.saveStore(dir, embedded);
+      const data = sync.readDataFile(dir) || sync.readEmbeddedStore(dir);
+      if (!data) return fail('log-data.json 和 log.html 里都没有可恢复的数据');
+      const saved = store.saveStore(dir, data);
       return ok(buildListPayload(dir));
     } catch (err) {
       return fail(err);

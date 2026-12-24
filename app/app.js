@@ -11,11 +11,12 @@
     待定: 'gray',
     已取消: 'gray'
   };
-  const KIND_LABEL = { event: '事件', custom: '自定义', violation: '违纪' };
+  const KIND_LABEL = { event: '事件', custom: '自定义' };
 
   const state = {
     view: 'logs',
     entries: [],
+    violations: [],
     trash: [],
     members: [],
     summary: { entries: 0, violations: 0, levels: { 轻微: 0, 一般: 0, 严重: 0 }, members: 0, trash: 0 },
@@ -23,7 +24,9 @@
     activeDir: '',
     paths: {},
     editingId: null,
+    editingType: null,
     draftId: null,
+    recordType: 'entry',
     kind: 'event',
     timeMode: 'point',
     attachments: [],
@@ -45,6 +48,9 @@
       editorSub: el('editorSub'),
       editFlag: el('editFlag'),
       form: el('form'),
+      entryFields: el('entryFields'),
+      violationFields: el('violationFields'),
+      author: el('author'),
       date: el('date'),
       dateHint: el('dateHint'),
       start: el('start'),
@@ -55,8 +61,14 @@
       content: el('content'),
       status: el('status'),
       tags: el('tags'),
-      vioList: el('vioList'),
-      vioEmpty: el('vioEmpty'),
+      vioAuthor: el('vioAuthor'),
+      vioDate: el('vioDate'),
+      vioStart: el('vioStart'),
+      vioDateHint: el('vioDateHint'),
+      vioMember: el('vioMember'),
+      vioLevel: el('vioLevel'),
+      vioAction: el('vioAction'),
+      vioNote: el('vioNote'),
       btnDelete: el('btnDelete'),
       attachGrid: el('attachGrid'),
       attachDrop: el('attachDrop'),
@@ -175,10 +187,10 @@
   }
 
   function describeSync(sync) {
-    if (!sync) return { text: '已写入 log.html', tone: 'ok' };
+    if (!sync) return { text: '已写入 log.html / log-data.json', tone: 'ok' };
     if (sync.errors && sync.errors.length) return { text: sync.errors[0], tone: 'bad' };
     if (sync.backup) return { text: '已写入（旧文件已备份）', tone: 'warn' };
-    return { text: '已写入 log.html', tone: 'ok' };
+    return { text: '已写入 log.html / log-data.json', tone: 'ok' };
   }
 
   /* ---------------- 视图切换 ---------------- */
@@ -196,15 +208,12 @@
     if (name === 'trash') renderTrash();
   }
 
-  /* ---------------- 列表 ---------------- */
+  /* ---------------- 列表（事件与违纪独立数据，统一按时间浏览） ---------------- */
 
-  function matchesFilter(entry) {
+  function matchesEntry(entry) {
     if (state.filter === 'event' && entry.kind !== 'event') return false;
     if (state.filter === 'custom' && entry.kind !== 'custom') return false;
-    if (state.filter === 'violation' && entry.kind !== 'violation') return false;
-    if (state.filter === 'hasVio' && !(entry.violations && entry.violations.length)) return false;
     if (state.filter === 'hasImg' && !(entry.attachments && entry.attachments.length)) return false;
-
     const q = state.query.trim().toLowerCase();
     if (!q) return true;
     const hay = [
@@ -212,57 +221,99 @@
       entry.content,
       entry.date,
       entry.status,
+      entry.author,
       (entry.tags || []).join(' '),
-      ...(entry.violations || []).map(v => `${v.member} ${v.level} ${v.action} ${v.note}`)
+      ...(entry.attachments || []).map(a => a.name)
     ]
+      .filter(Boolean)
       .join(' ')
       .toLowerCase();
     return hay.includes(q);
   }
 
+  function matchesViolation(v) {
+    const q = state.query.trim().toLowerCase();
+    if (!q) return true;
+    return [v.date, v.member, v.level, v.action, v.note, v.author]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(q);
+  }
+
+  function timeTextOf(record) {
+    if (record.timeMode === 'allday' || !record.start) return '';
+    if (record.timeMode === 'range' && record.end && record.end !== record.start) {
+      return `${record.start}–${record.end}`;
+    }
+    return record.start;
+  }
+
   function renderList() {
-    const visible = state.entries.filter(matchesFilter);
+    const entries = state.filter === 'violation' ? [] : state.entries.filter(matchesEntry);
+    const violations =
+      state.filter === 'all' || state.filter === 'violation' ? state.violations.filter(matchesViolation) : [];
+    const visible = [
+      ...entries.map(item => ({ type: 'entry', item })),
+      ...violations.map(item => ({ type: 'violation', item }))
+    ].sort((a, b) => {
+      const ad = a.item.date || '';
+      const bd = b.item.date || '';
+      if (ad !== bd) return ad < bd ? 1 : -1;
+      const at = a.item.start || '';
+      const bt = b.item.start || '';
+      if (at !== bt) return at < bt ? 1 : -1;
+      return String(b.item.createdAt || '').localeCompare(String(a.item.createdAt || ''));
+    });
+
+    const total = state.entries.length + state.violations.length;
     dom.listCount.textContent =
-      `${visible.length} 条` + (visible.length !== state.entries.length ? ` / 共 ${state.entries.length}` : '');
+      `${visible.length} 条` + (visible.length !== total ? ` / 共 ${total}` : '');
 
     if (!visible.length) {
       dom.list.innerHTML =
-        '<div class="list-empty">' + (state.entries.length ? '没有匹配的记录' : '还没有记录，点右上角新建') + '</div>';
+        '<div class="list-empty">' + (total ? '没有匹配的记录' : '还没有记录，点上方按钮新建') + '</div>';
       return;
     }
 
     dom.list.innerHTML = visible
-      .map(entry => {
-        const timeText =
-          entry.timeMode === 'allday' || !entry.start
-            ? ''
-            : entry.timeMode === 'range' && entry.end && entry.end !== entry.start
-            ? `${entry.start}–${entry.end}`
-            : entry.start;
-        const statusPill = entry.status
-          ? `<span class="pill ${STATUS_TONE[entry.status] || 'gray'}">${esc(entry.status)}</span>`
+      .map(({ type, item }) => {
+        const active = state.editingId === item.id && state.editingType === type ? ' is-active' : '';
+        if (type === 'violation') {
+          const title = item.member || '未记名';
+          return `<div class="entry-card kind-violation${active}" data-id="${esc(item.id)}" data-type="violation">
+            <div class="entry-card-top">
+              <span class="entry-card-date">${esc(item.date)}</span>
+              ${item.start ? `<span class="entry-card-time">${esc(item.start)}</span>` : ''}
+              <span class="pill red">${esc(item.level || '一般')}</span>
+            </div>
+            <div class="entry-card-title">${esc(title)}${item.action ? ' · ' + esc(item.action) : ''}</div>
+            <div class="entry-card-foot">
+              <span class="pill gray">违纪记录</span>
+              <span class="entry-card-author">记录人 ${esc(item.author || '未标注')}</span>
+            </div>
+            <button type="button" class="entry-del" data-del="${esc(item.id)}" data-del-type="violation" title="移入回收站">×</button>
+          </div>`;
+        }
+        const timeText = timeTextOf(item);
+        const statusPill = item.status
+          ? `<span class="pill ${STATUS_TONE[item.status] || 'gray'}">${esc(item.status)}</span>`
           : '';
-        const vioPill =
-          entry.violations && entry.violations.length
-            ? `<span class="pill red">违纪 ${entry.violations.length}</span>`
-            : '';
         const imgPill =
-          entry.attachments && entry.attachments.length
-            ? `<span class="pill gray">图 ${entry.attachments.length}</span>`
+          item.attachments && item.attachments.length
+            ? `<span class="pill gray">图 ${item.attachments.length}</span>`
             : '';
-        const kindPill = `<span class="pill gray">${KIND_LABEL[entry.kind] || '事件'}</span>`;
-        const titleCls = entry.title ? 'entry-card-title' : 'entry-card-title muted';
-        const titleText = entry.title || (entry.content || '').slice(0, 40) || '（无标题）';
-        return `<div class="entry-card kind-${entry.kind}${entry.id === state.editingId ? ' is-active' : ''}" data-id="${esc(
-          entry.id
-        )}">
+        const kindPill = `<span class="pill gray">${KIND_LABEL[item.kind] || '事件'}</span>`;
+        const titleCls = item.title ? 'entry-card-title' : 'entry-card-title muted';
+        const titleText = item.title || (item.content || '').slice(0, 40) || '（无标题）';
+        return `<div class="entry-card kind-${item.kind}${active}" data-id="${esc(item.id)}" data-type="entry">
           <div class="entry-card-top">
-            <span class="entry-card-date">${esc(entry.date)}</span>
+            <span class="entry-card-date">${esc(item.date)}</span>
             ${timeText ? `<span class="entry-card-time">${esc(timeText)}</span>` : ''}
           </div>
           <div class="${titleCls}">${esc(titleText)}</div>
-          <div class="entry-card-foot">${kindPill}${statusPill}${vioPill}${imgPill}</div>
-          <button type="button" class="entry-del" data-del="${esc(entry.id)}" title="移入回收站">×</button>
+          <div class="entry-card-foot">${kindPill}${statusPill}${imgPill}<span class="entry-card-author">作者 ${esc(item.author || '未标注')}</span></div>
+          <button type="button" class="entry-del" data-del="${esc(item.id)}" data-del-type="entry" title="移入回收站">×</button>
         </div>`;
       })
       .join('');
@@ -270,14 +321,27 @@
 
   /* ---------------- 表单 ---------------- */
 
-  function setKind(kind) {
-    state.kind = kind;
-    document.querySelectorAll('#kindGroup .seg').forEach(b => {
-      b.classList.toggle('is-active', b.dataset.kind === kind);
+  function setRecordType(type, shouldReset) {
+    state.recordType = type === 'violation' ? 'violation' : 'entry';
+    document.querySelectorAll('#recordTypeGroup .seg').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.recordType === state.recordType);
     });
-    dom.title.placeholder =
-      kind === 'violation' ? '例如：例会迟到' : kind === 'custom' ? '例如：临时加练' : '例如：迎新宣传准备';
-    if (kind === 'violation' && !readViolations().length) addViolationRow({});
+    const isV = state.recordType === 'violation';
+    dom.entryFields.hidden = isV;
+    dom.violationFields.hidden = !isV;
+    dom.author.required = !isV;
+    dom.date.required = !isV;
+    dom.vioAuthor.required = isV;
+    dom.vioDate.required = isV;
+    if (shouldReset) resetForm(state.recordType);
+  }
+
+  function setKind(kind) {
+    state.kind = kind === 'custom' ? 'custom' : 'event';
+    document.querySelectorAll('#kindGroup .seg').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.kind === state.kind);
+    });
+    dom.title.placeholder = state.kind === 'custom' ? '例如：临时加练' : '例如：迎新宣传准备';
   }
 
   function setTimeMode(mode) {
@@ -299,14 +363,18 @@
     dom.dur.textContent = state.timeMode === 'range' ? humanDuration(dom.start.value, dom.end.value) : '';
   }
 
-  function updateDateHint() {
-    const value = dom.date.value;
-    if (!value) {
-      dom.dateHint.textContent = '未填日期时按今天计算';
-      return;
-    }
+  function dateHintText(value) {
+    if (!value) return '未填日期时按今天计算';
     const rel = relativeDay(value);
-    dom.dateHint.textContent = `${weekdayOf(value)}${rel ? ' · ' + rel : ''}`;
+    return `${weekdayOf(value)}${rel ? ' · ' + rel : ''}`;
+  }
+
+  function updateDateHint() {
+    dom.dateHint.textContent = dateHintText(dom.date.value);
+  }
+
+  function updateVioDateHint() {
+    dom.vioDateHint.textContent = dateHintText(dom.vioDate.value);
   }
 
   function fillMemberDatalist() {
@@ -316,52 +384,14 @@
       .join('');
   }
 
-  function addViolationRow(vio) {
-    const row = document.createElement('div');
-    row.className = 'vio-row';
-    row.innerHTML = `
-      <input type="text" class="vr-member" list="memberNames" maxlength="40" placeholder="成员姓名" value="${esc(
-        vio.member || ''
-      )}">
-      <select class="vr-level">
-        <option value="轻微">轻微</option>
-        <option value="一般">一般</option>
-        <option value="严重">严重</option>
-      </select>
-      <input type="text" class="vr-action" maxlength="40" placeholder="处理方式，如 口头警告" value="${esc(
-        vio.action || ''
-      )}">
-      <button type="button" class="vr-del" title="移除">×</button>
-      <textarea class="vr-note" rows="2" maxlength="400" placeholder="情况说明（可留空）">${esc(vio.note || '')}</textarea>
-    `;
-    row.querySelector('.vr-level').value = vio.level || '一般';
-    row.dataset.memberId = vio.memberId || '';
-    row.querySelector('.vr-del').addEventListener('click', () => {
-      row.remove();
-      syncVioEmpty();
-    });
-    dom.vioList.appendChild(row);
-    syncVioEmpty();
-  }
-
-  function syncVioEmpty() {
-    dom.vioEmpty.hidden = !!dom.vioList.querySelector('.vio-row');
-  }
-
-  function readViolations() {
-    return Array.from(dom.vioList.querySelectorAll('.vio-row'))
-      .map(row => {
-        const name = row.querySelector('.vr-member').value.trim();
-        const hit = state.members.find(m => m.name === name);
-        return {
-          memberId: hit ? hit.id : row.dataset.memberId || '',
-          member: name,
-          level: row.querySelector('.vr-level').value,
-          action: row.querySelector('.vr-action').value.trim(),
-          note: row.querySelector('.vr-note').value.trim()
-        };
-      })
-      .filter(v => v.member || v.action || v.note);
+  function fillAuthorDatalist() {
+    const names = new Set();
+    for (const e of state.entries) if (e.author) names.add(e.author);
+    for (const v of state.violations) if (v.author) names.add(v.author);
+    el('authorNames').innerHTML = [...names]
+      .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))
+      .map(name => `<option value="${esc(name)}"></option>`)
+      .join('');
   }
 
   function renderAttachments() {
@@ -380,25 +410,48 @@
       .join('');
   }
 
-  function resetForm() {
-    state.editingId = null;
-    state.draftId = null;
-    state.attachments = [];
-    dom.form.reset();
-    dom.vioList.innerHTML = '';
-    dom.vioEmpty.hidden = false;
+  function resetEntryFields() {
+    dom.author.value = '';
     dom.date.value = todayStr();
     dom.start.value = nowHHMM();
     dom.end.value = '';
+    dom.title.value = '';
+    dom.content.value = '';
     dom.status.value = '';
     dom.tags.value = '';
     setKind('event');
     setTimeMode('point');
     updateDateHint();
     updateDuration();
+  }
+
+  function resetViolationFields() {
+    dom.vioAuthor.value = '';
+    dom.vioDate.value = todayStr();
+    dom.vioStart.value = '';
+    dom.vioMember.value = '';
+    dom.vioLevel.value = '一般';
+    dom.vioAction.value = '';
+    dom.vioNote.value = '';
+    updateVioDateHint();
+  }
+
+  function resetForm(mode) {
+    const type = mode === 'violation' ? 'violation' : 'entry';
+    state.editingId = null;
+    state.editingType = null;
+    state.draftId = null;
+    state.attachments = [];
+    dom.form.reset();
+    resetEntryFields();
+    resetViolationFields();
+    setRecordType(type, false);
     renderAttachments();
-    dom.editorTitle.textContent = '新建日志';
-    dom.editorSub.textContent = '默认日期为今天，可以随时调整';
+    dom.editorTitle.textContent = type === 'violation' ? '新建违纪记录' : '新建日志';
+    dom.editorSub.textContent =
+      type === 'violation'
+        ? '违纪记录独立保存，不会附加到事件日志下方'
+        : '日期默认今天；作者需要手动填写';
     dom.editFlag.hidden = true;
     dom.btnDelete.hidden = true;
     renderList();
@@ -406,8 +459,11 @@
 
   function loadEntry(entry) {
     state.editingId = entry.id;
+    state.editingType = 'entry';
     state.draftId = null;
     state.attachments = (entry.attachments || []).slice();
+    setRecordType('entry', false);
+    dom.author.value = entry.author || '';
     dom.date.value = entry.date;
     dom.title.value = entry.title || '';
     dom.content.value = entry.content || '';
@@ -417,16 +473,37 @@
     dom.end.value = entry.end || '';
     setKind(entry.kind || 'event');
     setTimeMode(entry.timeMode || 'point');
-    dom.vioList.innerHTML = '';
-    (entry.violations || []).forEach(addViolationRow);
-    syncVioEmpty();
     renderAttachments();
     updateDateHint();
     updateDuration();
     dom.editorTitle.textContent = entry.title || '（无标题日志）';
-    dom.editorSub.textContent = `${entry.date}${weekdayOf(entry.date) ? ' · ' + weekdayOf(entry.date) : ''} · 最后修改 ${formatStamp(
-      entry.updatedAt
-    )}`;
+    dom.editorSub.textContent = `${entry.date}${weekdayOf(entry.date) ? ' · ' + weekdayOf(entry.date) : ''} · 作者 ${
+      entry.author || '未标注'
+    } · 最后修改 ${formatStamp(entry.updatedAt)}`;
+    dom.editFlag.hidden = false;
+    dom.btnDelete.hidden = false;
+    renderList();
+  }
+
+  function loadViolation(v) {
+    state.editingId = v.id;
+    state.editingType = 'violation';
+    state.draftId = null;
+    state.attachments = [];
+    setRecordType('violation', false);
+    dom.vioAuthor.value = v.author || '';
+    dom.vioDate.value = v.date;
+    dom.vioStart.value = v.start || '';
+    dom.vioMember.value = v.member || '';
+    dom.vioLevel.value = v.level || '一般';
+    dom.vioAction.value = v.action || '';
+    dom.vioNote.value = v.note || '';
+    renderAttachments();
+    updateVioDateHint();
+    dom.editorTitle.textContent = `违纪记录 · ${v.member || '未记名'}`;
+    dom.editorSub.textContent = `${v.date}${weekdayOf(v.date) ? ' · ' + weekdayOf(v.date) : ''} · 记录人 ${
+      v.author || '未标注'
+    } · 最后修改 ${formatStamp(v.updatedAt)}`;
     dom.editFlag.hidden = false;
     dom.btnDelete.hidden = false;
     renderList();
@@ -441,9 +518,22 @@
   }
 
   function collectForm() {
+    if (state.recordType === 'violation') {
+      return {
+        id: state.editingType === 'violation' && state.editingId ? state.editingId : undefined,
+        author: dom.vioAuthor.value.trim(),
+        date: dom.vioDate.value || todayStr(),
+        start: dom.vioStart.value || '',
+        member: dom.vioMember.value.trim(),
+        level: dom.vioLevel.value,
+        action: dom.vioAction.value.trim(),
+        note: dom.vioNote.value.trim()
+      };
+    }
     return {
-      id: state.editingId || state.draftId || undefined,
+      id: state.editingType === 'entry' && state.editingId ? state.editingId : state.draftId || undefined,
       kind: state.kind,
+      author: dom.author.value.trim(),
       date: dom.date.value || todayStr(),
       timeMode: state.timeMode,
       start: state.timeMode === 'allday' ? '' : dom.start.value,
@@ -452,13 +542,13 @@
       content: dom.content.value.trim(),
       status: dom.status.value,
       tags: parseTags(dom.tags.value),
-      violations: readViolations(),
       attachments: state.attachments
     };
   }
 
   async function ensureEntryId() {
-    if (state.editingId) return state.editingId;
+    if (state.recordType !== 'entry') return null;
+    if (state.editingType === 'entry' && state.editingId) return state.editingId;
     if (!state.draftId) {
       const res = await api.logs.newId();
       if (res.ok) state.draftId = res.data;
@@ -469,6 +559,10 @@
   /* ---------------- 附件 ---------------- */
 
   async function addAttachmentFiles(files) {
+    if (state.recordType !== 'entry') {
+      toast('图片附件只属于事件日志，请先切换到事件日志', 'err');
+      return;
+    }
     const list = Array.from(files || []).filter(f => f && f.type && f.type.startsWith('image/'));
     if (!list.length) return;
     const id = await ensureEntryId();
@@ -492,7 +586,7 @@
         failed.push(file.name);
       }
     }
-    renderAttachments();
+    if (state.recordType === 'entry' && state.draftId === id) renderAttachments();
     if (added) toast(`已添加 ${added} 张图片`, 'ok');
     if (failed.length) toast('这些文件没能导入：' + failed.join('、'), 'err');
   }
@@ -509,6 +603,7 @@
   function applyList(list) {
     if (!list) return;
     state.entries = list.entries || [];
+    state.violations = list.violations || [];
     state.trash = list.trash || [];
     state.members = list.members || [];
     state.summary = list.summary || state.summary;
@@ -517,6 +612,7 @@
     state.paths = list.paths || state.paths;
 
     fillMemberDatalist();
+    fillAuthorDatalist();
     renderList();
     renderSiteLabel();
     const badge = dom.trashBadge;
@@ -531,7 +627,10 @@
   function afterWrite(data) {
     applyList(data.list);
     const info = describeSync(data.sync);
-    setSyncState(`${info.text} · ${formatStamp(data.list.updatedAt)}`, info.tone === 'ok' ? 'ok' : info.tone === 'bad' ? 'bad' : 'warn');
+    setSyncState(
+      `${info.text} · ${formatStamp(data.list.updatedAt)}`,
+      info.tone === 'ok' ? 'ok' : info.tone === 'bad' ? 'bad' : 'warn'
+    );
     if (data.sync && data.sync.errors && data.sync.errors.length) {
       toast(data.sync.errors.join('；'), 'err', '文件写入有问题');
     }
@@ -540,27 +639,59 @@
 
   async function save() {
     const payload = collectForm();
-    if (!payload.title && !payload.content && !payload.violations.length && !payload.attachments.length) {
-      toast('标题、详情、违纪记录、图片至少填一项', 'err', '内容为空');
-      return;
+    if (state.recordType === 'entry') {
+      if (!payload.author) {
+        toast('请手动填写作者姓名后再保存', 'err', '缺少作者');
+        dom.author.focus();
+        return;
+      }
+      if (!payload.title && !payload.content && !payload.attachments.length) {
+        toast('标题、详情、图片至少填一项', 'err', '内容为空');
+        return;
+      }
+    } else {
+      if (!payload.author) {
+        toast('请手动填写记录人姓名后再保存', 'err', '缺少作者');
+        dom.vioAuthor.focus();
+        return;
+      }
+      if (!payload.member && !payload.action && !payload.note) {
+        toast('请填写违纪成员、处理方式或情况说明', 'err', '内容为空');
+        dom.vioMember.focus();
+        return;
+      }
     }
 
     const btn = el('btnSave');
     btn.disabled = true;
     btn.textContent = '正在同步…';
     try {
-      const res = await api.logs.save(payload);
+      const isViolation = state.recordType === 'violation';
+      const res = isViolation ? await api.violations.save(payload) : await api.logs.save(payload);
       if (!res.ok) {
         toast(res.error, 'err', '保存失败');
         return;
       }
       const data = res.data;
-      state.editingId = data.entry.id;
       state.draftId = null;
       const info = afterWrite(data);
-      loadEntry(data.entry);
-      if (!(data.sync.errors && data.sync.errors.length)) {
-        toast(`${data.isEdit ? '已更新' : '已添加'}「${data.entry.title || data.entry.date}」· ${info.text}`, 'ok');
+      if (isViolation) {
+        state.editingType = 'violation';
+        state.editingId = data.violation.id;
+        loadViolation(data.violation);
+        if (!(data.sync.errors && data.sync.errors.length)) {
+          toast(
+            `${data.isEdit ? '已更新' : '已添加'}违纪记录「${data.violation.member || '未记名'}」· ${info.text}`,
+            'ok'
+          );
+        }
+      } else {
+        state.editingType = 'entry';
+        state.editingId = data.entry.id;
+        loadEntry(data.entry);
+        if (!(data.sync.errors && data.sync.errors.length)) {
+          toast(`${data.isEdit ? '已更新' : '已添加'}「${data.entry.title || data.entry.date}」· ${info.text}`, 'ok');
+        }
       }
     } catch (err) {
       toast(err && err.message ? err.message : String(err), 'err', '保存失败');
@@ -595,15 +726,15 @@
     });
   }
 
-  async function moveToTrash(id, label) {
+  async function moveToTrash(type, id, label) {
     askConfirm(`把「${label}」移入回收站？`, '移入回收站', async () => {
-      const res = await api.logs.remove(id);
+      const res = type === 'violation' ? await api.violations.remove(id) : await api.logs.remove(id);
       if (!res.ok) {
         toast(res.error, 'err', '删除失败');
         return;
       }
       afterWrite(res.data);
-      if (state.editingId === id) resetForm();
+      if (state.editingId === id && state.editingType === type) resetForm(state.recordType);
       toast(`「${label}」已移入回收站，可随时恢复`, 'ok');
     });
   }
@@ -684,7 +815,7 @@
             toast(res.error, 'err', '改名失败');
           } else {
             applyList(res.data.list);
-            toast('改名完成，历史记录里的姓名已同步', 'ok');
+            toast('改名完成，违纪记录里的姓名已同步', 'ok');
             return;
           }
         }
@@ -704,7 +835,7 @@
     }
 
     if (evt.target.matches('[data-remove]')) {
-      askConfirm(`删除成员「${member.name}」？日志里的违纪记录会保留姓名。`, '删除', async () => {
+      askConfirm(`删除成员「${member.name}」？违纪记录会保留姓名。`, '删除', async () => {
         const res = await api.members.remove(id);
         if (!res.ok) {
           toast(res.error, 'err', '删除失败');
@@ -731,42 +862,39 @@
     return out;
   }
 
+  function countPeopleWithViolation(violations) {
+    return new Set(violations.map(v => v.member || '未记名')).size;
+  }
+
+  function memberRanking(violations) {
+    const map = new Map();
+    for (const v of violations) {
+      const name = v.member || '未记名';
+      map.set(name, (map.get(name) || 0) + 1);
+    }
+    return Array.from(map.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'));
+  }
+
   function renderStats() {
     const entries = state.entries;
+    const violations = state.violations;
     const thisMonth = entries.filter(e => e.date.slice(0, 7) === todayStr().slice(0, 7)).length;
     const withImages = entries.reduce((sum, e) => sum + (e.attachments || []).length, 0);
     el('statsMeta').textContent = `最近更新 ${formatStamp(new Date().toISOString())}`;
 
     el('statCards').innerHTML = `
-      <div class="stat-card"><span>总记录</span><b>${entries.length}</b><em>全部 ${new Set(entries.map(e => e.date.slice(0, 4))).size} 年</em></div>
-      <div class="stat-card"><span>本月</span><b>${thisMonth}</b><em>${todayStr().slice(0, 7)}</em></div>
-      <div class="stat-card"><span>违纪</span><b class="warn">${state.summary.violations}</b><em>涉及 ${state.summary.levels ? countPeopleWithViolation(entries) : 0} 人</em></div>
+      <div class="stat-card"><span>事件日志</span><b>${entries.length}</b><em>全部 ${new Set(entries.map(e => e.date.slice(0, 4))).size} 年</em></div>
+      <div class="stat-card"><span>本月事件</span><b>${thisMonth}</b><em>${todayStr().slice(0, 7)}</em></div>
+      <div class="stat-card"><span>违纪记录</span><b class="warn">${state.summary.violations}</b><em>涉及 ${countPeopleWithViolation(violations)} 人</em></div>
       <div class="stat-card"><span>图片</span><b>${withImages}</b><em>${state.members.length} 位成员</em></div>
     `;
 
     el('chartMonths').innerHTML = Charts.barChart(monthBuckets(entries, 12), { height: 200 });
     el('chartLevels').innerHTML = Charts.donutChart(state.summary.levels || {});
-    el('chartMembers').innerHTML = Charts.memberBars(memberRanking(entries), 8);
+    el('chartMembers').innerHTML = Charts.memberBars(memberRanking(violations), 8);
     el('chartHeat').innerHTML = Charts.heatmap(entries, 18);
-  }
-
-  function countPeopleWithViolation(entries) {
-    const set = new Set();
-    for (const e of entries) for (const v of e.violations || []) set.add(v.member || '未记名');
-    return set.size;
-  }
-
-  function memberRanking(entries) {
-    const map = new Map();
-    for (const e of entries) {
-      for (const v of e.violations || []) {
-        const name = v.member || '未记名';
-        map.set(name, (map.get(name) || 0) + 1);
-      }
-    }
-    return Array.from(map.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'));
   }
 
   /* ---------------- 回收站 ---------------- */
@@ -777,20 +905,21 @@
       return;
     }
     dom.trashList.innerHTML = state.trash
-      .map(
-        e => `<div class="trash-row" data-id="${esc(e.id)}">
+      .map(e => {
+        const isV = e.recordType === 'violation';
+        const title = isV ? `${e.member || '未记名'} · 违纪记录` : e.title || '（无标题）';
+        const extra = isV ? `记录人 ${esc(e.author || '未标注')}` : e.attachments && e.attachments.length ? `含 ${e.attachments.length} 张图` : '';
+        return `<div class="trash-row" data-id="${esc(e.id)}" data-trash-type="${e.recordType || 'entry'}">
           <div class="trash-main">
-            <div class="trash-title">${esc(e.title || '（无标题）')}</div>
-            <div class="trash-sub">${esc(e.date)} · 删除于 ${formatStamp(e.deletedAt)}${
-          e.attachments && e.attachments.length ? ` · 含 ${e.attachments.length} 张图` : ''
-        }</div>
+            <div class="trash-title">${esc(title)}</div>
+            <div class="trash-sub">${esc(e.date)} · 删除于 ${formatStamp(e.deletedAt)}${extra ? ' · ' + extra : ''}</div>
           </div>
           <div class="trash-actions">
             <button type="button" class="mini" data-restore>恢复</button>
             <button type="button" class="mini danger" data-purge>彻底删除</button>
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join('');
   }
 
@@ -798,10 +927,11 @@
     const row = evt.target.closest('.trash-row');
     if (!row) return;
     const id = row.dataset.id;
-    const entry = state.trash.find(e => e.id === id);
+    const type = row.dataset.trashType || 'entry';
+    const item = state.trash.find(e => e.id === id);
 
     if (evt.target.matches('[data-restore]')) {
-      const res = await api.logs.restore(id);
+      const res = type === 'violation' ? await api.violations.restore(id) : await api.logs.restore(id);
       if (!res.ok) {
         toast(res.error, 'err', '恢复失败');
         return;
@@ -812,8 +942,8 @@
     }
 
     if (evt.target.matches('[data-purge]')) {
-      askConfirm(`彻底删除「${(entry && entry.title) || '这条记录'}」？附件图片会一起删掉。`, '彻底删除', async () => {
-        const res = await api.logs.purge(id);
+      askConfirm(`彻底删除「${(item && (item.member || item.title)) || '这条记录'}」？附件图片会一起删掉。`, '彻底删除', async () => {
+        const res = type === 'violation' ? await api.violations.purge(id) : await api.logs.purge(id);
         if (!res.ok) {
           toast(res.error, 'err', '删除失败');
           return;
@@ -888,7 +1018,6 @@
 
   async function saveSettings() {
     const dir = el('siteDir').value.trim();
-
     if (!dir) {
       toast('站点目录不能为空', 'err');
       return;
@@ -901,7 +1030,6 @@
       }
       applyList(res.data.list);
     }
-
     el('settingsModal').hidden = true;
     toast('设置已保存', 'ok');
   }
@@ -917,15 +1045,17 @@
     const list = res.data;
     applyList(list);
 
-    const sourceText = {
-      local: '本地数据',
-      embedded: '已从 log.html 恢复',
-      legacy: '已导入原有手写日志',
-      empty: '全新开始'
-    }[list.source] || '本地数据';
+    const sourceText =
+      {
+        local: '本地数据',
+        data: '已从 log-data.json 恢复',
+        embedded: '已从 log.html 恢复',
+        legacy: '已导入原有手写日志',
+        empty: '全新开始'
+      }[list.source] || '本地数据';
 
     setSyncState(
-      `${list.entries.length} 条 · ${sourceText} · ${formatStamp(list.updatedAt)}`,
+      `${list.entries.length} 条日志 · ${list.violations.length} 条违纪 · ${sourceText} · ${formatStamp(list.updatedAt)}`,
       list.source === 'empty' ? 'warn' : 'ok'
     );
 
@@ -950,14 +1080,28 @@
       const delBtn = evt.target.closest('[data-del]');
       if (delBtn) {
         const id = delBtn.dataset.del;
-        const entry = state.entries.find(e => e.id === id);
-        moveToTrash(id, entry ? entry.title || entry.date : '这条记录');
+        const type = delBtn.dataset.delType || 'entry';
+        const entry =
+          type === 'violation'
+            ? state.violations.find(v => v.id === id)
+            : state.entries.find(e => e.id === id);
+        const label =
+          type === 'violation'
+            ? `${(entry && entry.member) || '违纪记录'}`
+            : (entry && (entry.title || entry.date)) || '这条记录';
+        moveToTrash(type, id, label);
         return;
       }
       const card = evt.target.closest('.entry-card');
       if (!card) return;
-      const entry = state.entries.find(e => e.id === card.dataset.id);
-      if (entry) loadEntry(entry);
+      const type = card.dataset.type || 'entry';
+      if (type === 'violation') {
+        const violation = state.violations.find(v => v.id === card.dataset.id);
+        if (violation) loadViolation(violation);
+      } else {
+        const entry = state.entries.find(e => e.id === card.dataset.id);
+        if (entry) loadEntry(entry);
+      }
     });
 
     dom.search.addEventListener('input', () => {
@@ -971,6 +1115,13 @@
       state.filter = chip.dataset.filter;
       dom.filters.querySelectorAll('.chip').forEach(c => c.classList.toggle('is-active', c === chip));
       renderList();
+    });
+
+    document.querySelectorAll('#recordTypeGroup .seg').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.recordType === state.recordType) return;
+        setRecordType(btn.dataset.recordType, true);
+      });
     });
 
     document.querySelectorAll('#kindGroup .seg').forEach(btn => {
@@ -988,37 +1139,50 @@
       });
     });
 
+    document.querySelectorAll('[data-vio-quick]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        dom.vioDate.value = todayStr(Number(btn.dataset.vioQuick));
+        updateVioDateHint();
+      });
+    });
+
     dom.date.addEventListener('change', updateDateHint);
     dom.start.addEventListener('input', updateDuration);
     dom.end.addEventListener('input', updateDuration);
-
-    el('btnAddVio').addEventListener('click', () => {
-      addViolationRow({});
-      const rows = dom.vioList.querySelectorAll('.vio-row');
-      const last = rows[rows.length - 1];
-      if (last) last.querySelector('.vr-member').focus();
-    });
+    dom.vioDate.addEventListener('change', updateVioDateHint);
 
     dom.form.addEventListener('submit', evt => {
       evt.preventDefault();
       save();
     });
 
-    el('btnReset').addEventListener('click', resetForm);
+    el('btnReset').addEventListener('click', () => resetForm(state.recordType));
     el('btnNew').addEventListener('click', () => {
-      resetForm();
-      dom.title.focus();
+      resetForm('entry');
+      dom.author.focus();
+    });
+    el('btnNewVio').addEventListener('click', () => {
+      resetForm('violation');
+      dom.vioAuthor.focus();
     });
     dom.btnDelete.addEventListener('click', () => {
-      const entry = state.entries.find(e => e.id === state.editingId);
-      if (!entry) return;
-      moveToTrash(entry.id, entry.title || entry.date);
+      if (!state.editingId || !state.editingType) return;
+      if (state.editingType === 'violation') {
+        const v = state.violations.find(item => item.id === state.editingId);
+        moveToTrash('violation', state.editingId, (v && v.member) || '违纪记录');
+      } else {
+        const e = state.entries.find(item => item.id === state.editingId);
+        moveToTrash('entry', state.editingId, (e && (e.title || e.date)) || '日志');
+      }
     });
 
     /* 附件 */
     el('btnPickImages').addEventListener('click', async () => {
       const id = await ensureEntryId();
-      if (!id) return;
+      if (!id) {
+        toast('请先切换到事件日志', 'err');
+        return;
+      }
       const res = await api.attach.pick(id);
       if (!res.ok) {
         toast(res.error, 'err', '导入失败');
@@ -1034,7 +1198,10 @@
 
     el('btnPasteImage').addEventListener('click', async () => {
       const id = await ensureEntryId();
-      if (!id) return;
+      if (!id) {
+        toast('请先切换到事件日志', 'err');
+        return;
+      }
       const res = await api.attach.clipboard(id);
       if (!res.ok || !res.data.added.length) {
         toast('剪贴板里没有图片', 'err');
@@ -1126,7 +1293,7 @@
         return;
       }
       applyList(res.data);
-      resetForm();
+      resetForm('entry');
       toast('已切换站点', 'ok');
     });
     document.addEventListener('click', evt => {
@@ -1169,7 +1336,7 @@
           return;
         }
         applyList(res.data);
-        resetForm();
+        resetForm('entry');
         openSettings();
         return;
       }
@@ -1194,7 +1361,7 @@
         return;
       }
       applyList(res.data);
-      toast('已从 log.html 恢复数据', 'ok', '恢复完成');
+      toast('已从站点数据文件恢复', 'ok', '恢复完成');
     });
 
     el('btnRevealData').addEventListener('click', () => api.revealData());
@@ -1227,8 +1394,8 @@
         save();
       } else if (mod && evt.key.toLowerCase() === 'n') {
         evt.preventDefault();
-        resetForm();
-        dom.title.focus();
+        resetForm('entry');
+        dom.author.focus();
       } else if (evt.key === 'Escape') {
         el('settingsModal').hidden = true;
         el('exportModal').hidden = true;
@@ -1241,7 +1408,7 @@
     cacheDom();
     bind();
     if (!api) return;
-    resetForm();
+    resetForm('entry');
     const info = await api.info();
     if (info.ok) el('verText').textContent = `v${info.data.version} · 便携版`;
     await refresh();

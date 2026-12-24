@@ -66,14 +66,16 @@
           <button type="button" class="chip is-active" data-filter="all">全部</button>
           <button type="button" class="chip" data-filter="event">事件</button>
           <button type="button" class="chip" data-filter="custom">自定义</button>
-          <button type="button" class="chip" data-filter="violation">违纪</button>
-          <button type="button" class="chip" data-filter="hasVio">含违纪</button>
+          <button type="button" class="chip" data-filter="violation">违纪记录</button>
           <button type="button" class="chip" data-filter="hasImg">有图</button>
         </div>
 
         <div class="list-head">
           <span id="listCount">0 条记录</span>
-          <button type="button" class="primary small" id="btnNew">+ 新建日志</button>
+          <span class="list-head-actions">
+            <button type="button" class="primary small" id="btnNew">+ 新建日志</button>
+            <button type="button" class="ghost small" id="btnNewVio">+ 违纪</button>
+          </span>
         </div>
 
         <div class="entry-list" id="entryList">
@@ -96,98 +98,166 @@
           <form id="form" autocomplete="off">
             <div class="field">
               <label class="field-label">记录类型</label>
-              <div class="segmented" id="kindGroup">
-                <button type="button" class="seg is-active" data-kind="event">事件</button>
-                <button type="button" class="seg" data-kind="custom">自定义事件</button>
-                <button type="button" class="seg" data-kind="violation">违纪记录</button>
+              <div class="segmented" id="recordTypeGroup">
+                <button type="button" class="seg is-active" data-record-type="entry">事件日志</button>
+                <button type="button" class="seg" data-record-type="violation">违纪记录</button>
               </div>
-              <p class="field-hint">类型只影响日志页上的强调色，内容都可以自由填写。</p>
+              <p class="field-hint">事件日志与违纪记录分开保存、查询和展示，事件不会再附带违纪条目。</p>
             </div>
 
-            <div class="grid-2">
+            <div class="record-fields" id="entryFields">
               <div class="field">
-                <label class="field-label" for="date">日期</label>
-                <div class="inline">
-                  <input type="date" id="date" required>
-                  <button type="button" class="mini" data-quick="0">今天</button>
-                  <button type="button" class="mini" data-quick="1">昨天</button>
-                  <button type="button" class="mini" data-quick="2">前天</button>
-                </div>
-                <p class="field-hint" id="dateHint"></p>
+                <label class="field-label" for="author">作者 <span class="req">必填</span></label>
+                <input type="text" id="author" list="authorNames" maxlength="40" placeholder="手动填写作者姓名" required>
+                <p class="field-hint">每次添加日志都必须手动标明作者，不会自动填充。</p>
               </div>
 
-              <div class="field">
-                <label class="field-label">时间</label>
-                <div class="segmented" id="timeModeGroup">
-                  <button type="button" class="seg is-active" data-mode="point">时间点</button>
-                  <button type="button" class="seg" data-mode="range">时间段</button>
-                  <button type="button" class="seg" data-mode="allday">只记日期</button>
+              <div class="grid-2">
+                <div class="field">
+                  <label class="field-label">日志类型</label>
+                  <div class="segmented" id="kindGroup">
+                    <button type="button" class="seg is-active" data-kind="event">事件</button>
+                    <button type="button" class="seg" data-kind="custom">自定义事件</button>
+                  </div>
+                  <p class="field-hint">类型只影响日志页上的强调色。</p>
                 </div>
-                <div class="inline time-row" id="timeRow">
-                  <input type="time" id="start" step="60" aria-label="开始时间">
-                  <span class="dash" id="timeDash">—</span>
-                  <input type="time" id="end" step="60" aria-label="结束时间" hidden>
-                  <span class="dur" id="dur"></span>
-                </div>
-                <p class="field-hint">事件可以是一瞬间，也可以是一段区间；跨零点按同一天计算时长。</p>
-              </div>
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="title">标题</label>
-              <input type="text" id="title" maxlength="80" placeholder="例如：迎新宣传准备">
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="content">详情</label>
-              <textarea id="content" rows="5" maxlength="4000" placeholder="做了什么、谁参与、结果如何……支持换行"></textarea>
-            </div>
-
-            <div class="grid-2">
-              <div class="field">
-                <label class="field-label" for="status">状态标签</label>
-                <select id="status">
-                  <option value="">不显示</option>
-                  <option value="进行中">进行中</option>
-                  <option value="筹备中">筹备中</option>
-                  <option value="已完成">已完成</option>
-                  <option value="待定">待定</option>
-                  <option value="已取消">已取消</option>
-                </select>
               </div>
 
               <div class="field">
-                <label class="field-label" for="tags">自定义标签</label>
-                <input type="text" id="tags" maxlength="80" placeholder="空格或逗号分隔，最多 5 个">
-                <p class="field-hint">会显示成 #标签，方便在日志页上归类。</p>
+                <div class="dt-panel">
+                  <div class="dt-head">
+                    <span class="dt-title">日期与时间</span>
+                    <span class="dt-hint" id="dateHint"></span>
+                  </div>
+                  <div class="dt-grid">
+                    <div class="dt-col">
+                      <label class="dt-label" for="date">日期</label>
+                      <input type="date" id="date" required>
+                      <div class="dt-quick">
+                        <button type="button" class="mini" data-quick="0">今天</button>
+                        <button type="button" class="mini" data-quick="1">昨天</button>
+                        <button type="button" class="mini" data-quick="2">前天</button>
+                      </div>
+                    </div>
+                    <div class="dt-col">
+                      <span class="dt-label">时间</span>
+                      <div class="segmented" id="timeModeGroup">
+                        <button type="button" class="seg is-active" data-mode="point">时间点</button>
+                        <button type="button" class="seg" data-mode="range">时间段</button>
+                        <button type="button" class="seg" data-mode="allday">只记日期</button>
+                      </div>
+                      <div class="inline time-row" id="timeRow">
+                        <input type="time" id="start" step="60" aria-label="开始时间">
+                        <span class="dash" id="timeDash">—</span>
+                        <input type="time" id="end" step="60" aria-label="结束时间" hidden>
+                        <span class="dur" id="dur"></span>
+                      </div>
+                    </div>
+                  </div>
+                  <p class="field-hint">事件可以是一瞬间，也可以是一段区间；跨零点按同一天计算时长。</p>
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="title">标题</label>
+                <input type="text" id="title" maxlength="80" placeholder="例如：迎新宣传准备">
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="content">详情</label>
+                <textarea id="content" rows="5" maxlength="4000" placeholder="做了什么、谁参与、结果如何……支持换行"></textarea>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label class="field-label" for="status">状态标签</label>
+                  <select id="status">
+                    <option value="">不显示</option>
+                    <option value="进行中">进行中</option>
+                    <option value="筹备中">筹备中</option>
+                    <option value="已完成">已完成</option>
+                    <option value="待定">待定</option>
+                    <option value="已取消">已取消</option>
+                  </select>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="tags">自定义标签</label>
+                  <input type="text" id="tags" maxlength="80" placeholder="空格或逗号分隔，最多 5 个">
+                  <p class="field-hint">会显示成 #标签，方便在日志页上归类。</p>
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label">图片附件</label>
+                <div class="attach-drop" id="attachDrop">
+                  <div class="attach-hint">把图片拖进来，或点击选择；也可以直接 Ctrl + V 粘贴截图</div>
+                  <div class="attach-actions">
+                    <button type="button" class="mini" id="btnPickImages">选择图片</button>
+                    <button type="button" class="mini" id="btnPasteImage">粘贴图片</button>
+                  </div>
+                </div>
+                <div class="attach-grid" id="attachGrid"></div>
+                <p class="field-hint">图片会压缩到宽度 1600px 以内，存进站点的 images/log/ 目录。</p>
               </div>
             </div>
 
-            <div class="field">
-              <label class="field-label">图片附件</label>
-              <div class="attach-drop" id="attachDrop">
-                <div class="attach-hint">把图片拖进来，或点击选择；也可以直接 Ctrl + V 粘贴截图</div>
-                <div class="attach-actions">
-                  <button type="button" class="mini" id="btnPickImages">选择图片</button>
-                  <button type="button" class="mini" id="btnPasteImage">粘贴图片</button>
-                </div>
+            <div class="record-fields" id="violationFields" hidden>
+              <div class="field">
+                <label class="field-label" for="vioAuthor">记录人（作者） <span class="req">必填</span></label>
+                <input type="text" id="vioAuthor" list="authorNames" maxlength="40" placeholder="手动填写记录人姓名" required>
+                <p class="field-hint">违纪记录独立保存，同样需要手动标明记录人。</p>
               </div>
-              <div class="attach-grid" id="attachGrid"></div>
-              <p class="field-hint">图片会压缩到宽度 1600px 以内，存进站点的 images/log/ 目录。</p>
-            </div>
 
-            <section class="vio-section" id="vioSection">
-              <div class="vio-head">
-                <div>
-                  <h2>违纪记录</h2>
-                  <p class="field-hint">可以留空；留空的日志不会在违纪汇总里出现。</p>
+              <div class="field">
+                <div class="dt-panel">
+                  <div class="dt-head">
+                    <span class="dt-title">发生日期与时间</span>
+                    <span class="dt-hint" id="vioDateHint"></span>
+                  </div>
+                  <div class="dt-grid">
+                    <div class="dt-col">
+                      <label class="dt-label" for="vioDate">日期</label>
+                      <input type="date" id="vioDate" required>
+                      <div class="dt-quick">
+                        <button type="button" class="mini" data-vio-quick="0">今天</button>
+                        <button type="button" class="mini" data-vio-quick="1">昨天</button>
+                        <button type="button" class="mini" data-vio-quick="2">前天</button>
+                      </div>
+                    </div>
+                    <div class="dt-col">
+                      <label class="dt-label" for="vioStart">时间（可空）</label>
+                      <input type="time" id="vioStart" step="60">
+                    </div>
+                  </div>
                 </div>
-                <button type="button" class="ghost small" id="btnAddVio">+ 添加一条</button>
               </div>
-              <div class="vio-list" id="vioList">
-                <p class="vio-empty" id="vioEmpty">暂无违纪记录</p>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label class="field-label" for="vioMember">违纪成员</label>
+                  <input type="text" id="vioMember" list="memberNames" maxlength="40" placeholder="成员姓名">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="vioLevel">等级</label>
+                  <select id="vioLevel">
+                    <option value="轻微">轻微</option>
+                    <option value="一般" selected>一般</option>
+                    <option value="严重">严重</option>
+                  </select>
+                </div>
               </div>
-            </section>
+
+              <div class="field">
+                <label class="field-label" for="vioAction">处理方式</label>
+                <input type="text" id="vioAction" maxlength="40" placeholder="例如：口头警告 / 书面检讨">
+              </div>
+
+              <div class="field">
+                <label class="field-label" for="vioNote">情况说明</label>
+                <textarea id="vioNote" rows="4" maxlength="400" placeholder="描述具体情况（可留空）"></textarea>
+              </div>
+            </div>
 
             <div class="form-actions">
               <button type="submit" class="primary" id="btnSave">保存并同步</button>
@@ -219,6 +289,7 @@
 
         <div class="member-list" id="memberList"></div>
         <datalist id="memberNames"></datalist>
+        <datalist id="authorNames"></datalist>
       </div>
     </section>
 

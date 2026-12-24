@@ -28,6 +28,14 @@ contextBridge.exposeInMainWorld('addlog', {
     recover: () => invoke('logs:recover')
   },
 
+  violations: {
+    newId: () => invoke('violations:newId'),
+    save: violation => invoke('violations:save', violation),
+    remove: id => invoke('violations:delete', id),
+    restore: id => invoke('violations:restore', id),
+    purge: id => invoke('violations:purge', id)
+  },
+
   members: {
     save: member => invoke('members:save', member),
     remove: id => invoke('members:delete', id)

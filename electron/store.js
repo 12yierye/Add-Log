@@ -1,37 +1,35 @@
 'use strict';
 
 /**
- * 日志数据层（schema 2）。
+ * 日志数据层（schema 3）。
  *
  * 每个站点一份数据：data/sites/<目录名>-<hash>/logs.json
  * {
- *   schema: 2,
+ *   schema: 3,
  *   updatedAt: ISO,
  *   members: [Member],
- *   entries: [Entry]
+ *   entries: [Entry],          // 事件日志（event / custom），不含违纪记录
+ *   violations: [Violation]    // 独立的违纪记录
  * }
  *
- * Member：
- *   id / name / note / active / createdAt / updatedAt
+ * Entry（事件日志）：
+ *   id / kind('event'|'custom') / date / timeMode('point'|'range'|'allday')
+ *   start / end / title / content / status / tags
+ *   author                      # 作者，新增/编辑时必须由用户手动填写
+ *   attachments [{ file, name, w, h, size }]
+ *   createdAt / updatedAt / deletedAt
  *
- * Entry（一条日志）：
- *   id          唯一 id，删除、编辑只认它（不做内容比较）
- *   kind        'event' | 'custom' | 'violation'
- *   date        'YYYY-MM-DD'，默认今天，可改
- *   timeMode    'point' 一瞬间 | 'range' 区间 | 'allday' 只记日期
- *   start/end   'HH:MM'
- *   title/content/status
- *   tags        自定义标签（最多 5 个）
- *   violations  [{ memberId, member, level, action, note }]，可为空（允许留空）
- *   attachments [{ file, name, w, h, size }]，file 相对站点目录
- *   deletedAt   软删除时间；非空即在回收站里，不参与页面生成
+ * Violation（违纪记录）：
+ *   id / date / start(可为空) / memberId / member / level / action / note
+ *   author                      # 记录人，新增/编辑时必须由用户手动填写
+ *   createdAt / updatedAt / deletedAt
  */
 
 const fs = require('fs');
 const path = require('path');
 const cfg = require('./config');
 
-const SCHEMA = 2;
+const SCHEMA = 3;
 const LEVELS = ['轻微', '一般', '严重'];
 const STATUS_TONES = {
   进行中: 'orange',
@@ -89,24 +87,7 @@ function normalizeMember(raw, previous) {
   };
 }
 
-/* ---------------- 日志 ---------------- */
-
-function normalizeViolation(raw, members) {
-  if (!raw || typeof raw !== 'object') return null;
-  const memberName = str(raw.member, 40);
-  const level = LEVELS.includes(raw.level) ? raw.level : '一般';
-  const action = str(raw.action, 40);
-  const note = str(raw.note, 400);
-  // 全空的一行不落库，界面上「留空」就是不记录
-  if (!memberName && !action && !note) return null;
-
-  let memberId = str(raw.memberId, 40);
-  if (!memberId && memberName) {
-    const hit = (members || []).find(m => m.name === memberName);
-    if (hit) memberId = hit.id;
-  }
-  return { memberId, member: memberName, level, action, note };
-}
+/* ---------------- 事件日志 ---------------- */
 
 function normalizeAttachment(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -132,14 +113,18 @@ function normalizeTags(raw) {
   return out;
 }
 
+function normalizeDeletedAt(value) {
+  return value && /^\d{4}-\d{2}-\d{2}T/.test(String(value)) ? String(value) : '';
+}
+
 function normalizeEntry(raw, previous, members) {
   const base = previous || {};
   const source = raw || {};
   const out = {};
   out.id = typeof source.id === 'string' && source.id ? source.id : base.id || makeId();
 
-  const kindIn = source.kind || base.kind || 'event';
-  out.kind = ['event', 'custom', 'violation'].includes(kindIn) ? kindIn : 'event';
+  const kindIn = source.kind === undefined ? base.kind || 'event' : source.kind;
+  out.kind = kindIn === 'custom' ? 'custom' : 'event';
 
   out.date = isDate(source.date) ? source.date : isDate(base.date) ? base.date : todayStr();
 
@@ -164,23 +149,129 @@ function normalizeEntry(raw, previous, members) {
   out.content = str(source.content !== undefined ? source.content : base.content, 4000);
   out.status = str(source.status !== undefined ? source.status : base.status, 20);
   out.tags = normalizeTags(source.tags !== undefined ? source.tags : base.tags);
-
-  const vioRaw = Array.isArray(source.violations) ? source.violations : base.violations;
-  out.violations = Array.isArray(vioRaw)
-    ? vioRaw.map(v => normalizeViolation(v, members)).filter(Boolean)
-    : [];
+  out.author = str(source.author !== undefined ? source.author : base.author, 40);
 
   const attRaw = Array.isArray(source.attachments) ? source.attachments : base.attachments;
   out.attachments = Array.isArray(attRaw) ? attRaw.map(normalizeAttachment).filter(Boolean) : [];
 
   out.createdAt = base.createdAt || str(source.createdAt, 40) || nowIso();
   out.updatedAt = base.updatedAt || str(source.updatedAt, 40) || nowIso();
-
-  // 软删除标记：只接受合法 ISO 时间，其它一律当作未删除
-  const delIn = source.deletedAt !== undefined ? source.deletedAt : base.deletedAt;
-  out.deletedAt = delIn && /^\d{4}-\d{2}-\d{2}T/.test(String(delIn)) ? String(delIn) : '';
-
+  out.deletedAt = normalizeDeletedAt(source.deletedAt !== undefined ? source.deletedAt : base.deletedAt);
   return out;
+}
+
+/* ---------------- 违纪记录（独立数据） ---------------- */
+
+function normalizeViolation(raw, previous, members) {
+  const base = previous || {};
+  const source = raw || {};
+  const out = {};
+  out.id = typeof source.id === 'string' && source.id ? source.id : base.id || makeId('vio');
+  out.date = isDate(source.date) ? source.date : isDate(base.date) ? base.date : todayStr();
+
+  const startIn = isTime(source.start) ? source.start : isTime(base.start) ? base.start : '';
+  out.start = startIn;
+
+  out.member = str(source.member !== undefined ? source.member : base.member, 40);
+  out.memberId = str(source.memberId !== undefined ? source.memberId : base.memberId, 40);
+  if (!out.memberId && out.member) {
+    const hit = (members || []).find(m => m.name === out.member);
+    if (hit) out.memberId = hit.id;
+  }
+  if (out.memberId && !out.member) {
+    const hit = (members || []).find(m => m.id === out.memberId);
+    if (hit) out.member = hit.name;
+  }
+
+  const levelIn = source.level !== undefined ? source.level : base.level;
+  out.level = LEVELS.includes(levelIn) ? levelIn : '一般';
+  out.action = str(source.action !== undefined ? source.action : base.action, 40);
+  out.note = str(source.note !== undefined ? source.note : base.note, 400);
+  out.author = str(source.author !== undefined ? source.author : base.author, 40);
+
+  out.createdAt = base.createdAt || str(source.createdAt, 40) || nowIso();
+  out.updatedAt = base.updatedAt || str(source.updatedAt, 40) || nowIso();
+  out.deletedAt = normalizeDeletedAt(source.deletedAt !== undefined ? source.deletedAt : base.deletedAt);
+  return out;
+}
+
+/** 兼容读取 schema 2（违纪嵌在 entry.violations）并升级为 schema 3 结构 */
+function normalizeStore(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const members = Array.isArray(source.members) ? source.members.map(m => normalizeMember(m, m)) : [];
+  const entries = [];
+  const violations = [];
+
+  const rawEntries = Array.isArray(source.entries) ? source.entries : [];
+  for (const item of rawEntries) {
+    if (!item || typeof item !== 'object') continue;
+    const embedded = Array.isArray(item.violations) ? item.violations : [];
+
+    if (item.kind === 'violation' && !embedded.length) {
+      // 旧版「违纪」类型条目：转换成独立违纪记录
+      violations.push(
+        normalizeViolation(
+          {
+            id: item.id,
+            date: item.date,
+            start: item.timeMode === 'allday' ? '' : item.start,
+            member: item.title || '',
+            level: '一般',
+            action: item.status || '',
+            note: item.content || '',
+            author: item.author || '',
+            createdAt: item.createdAt,
+            updatedAt: item.updatedAt,
+            deletedAt: item.deletedAt
+          },
+          item,
+          members
+        )
+      );
+      continue;
+    }
+
+    const clean = Object.assign({}, item);
+    delete clean.violations;
+    if (clean.kind === 'violation') clean.kind = 'custom';
+    entries.push(normalizeEntry(clean, clean, members));
+
+    for (const v of embedded) {
+      if (!v || typeof v !== 'object') continue;
+      const migrated = normalizeViolation(
+        {
+          date: item.date,
+          start: item.timeMode === 'allday' ? '' : item.start,
+          memberId: v.memberId,
+          member: v.member,
+          level: v.level,
+          action: v.action,
+          note: v.note,
+          author: item.author || '',
+          createdAt: item.createdAt,
+          updatedAt: item.updatedAt,
+          deletedAt: item.deletedAt
+        },
+        null,
+        members
+      );
+      if (migrated.member || migrated.action || migrated.note) violations.push(migrated);
+    }
+  }
+
+  const rawViolations = Array.isArray(source.violations) ? source.violations : [];
+  for (const v of rawViolations) {
+    if (!v || typeof v !== 'object') continue;
+    violations.push(normalizeViolation(v, v, members));
+  }
+
+  return {
+    schema: SCHEMA,
+    updatedAt: str(source.updatedAt, 40) || nowIso(),
+    members,
+    entries,
+    violations
+  };
 }
 
 /* ---------------- 读写 ---------------- */
@@ -190,7 +281,7 @@ function storePath(dir) {
 }
 
 function emptyStore() {
-  return { schema: SCHEMA, updatedAt: nowIso(), members: [], entries: [] };
+  return { schema: SCHEMA, updatedAt: nowIso(), members: [], entries: [], violations: [] };
 }
 
 function loadStore(dir) {
@@ -201,15 +292,8 @@ function loadStore(dir) {
   } catch (_) {
     return emptyStore();
   }
-  if (!raw || !Array.isArray(raw.entries)) return emptyStore();
-
-  const members = Array.isArray(raw.members) ? raw.members.map(m => normalizeMember(m, m)) : [];
-  return {
-    schema: SCHEMA,
-    updatedAt: str(raw.updatedAt, 40) || nowIso(),
-    members,
-    entries: raw.entries.map(e => normalizeEntry(e, e, members))
-  };
+  if (!raw || (!Array.isArray(raw.entries) && !Array.isArray(raw.violations))) return emptyStore();
+  return normalizeStore(raw);
 }
 
 function saveStore(dir, store) {
@@ -226,7 +310,8 @@ function saveStore(dir, store) {
     schema: SCHEMA,
     updatedAt: nowIso(),
     members: (store && store.members) || [],
-    entries: (store && store.entries) || []
+    entries: (store && store.entries) || [],
+    violations: (store && store.violations) || []
   };
   cfg.atomicWrite(file, JSON.stringify(payload, null, 2));
   return payload;
@@ -263,31 +348,48 @@ function migrateLegacy() {
 
 /* ---------------- 排序与查询 ---------------- */
 
-/** 日期倒序，同一天按开始时间倒序，再按创建时间倒序 */
-function sortEntries(entries) {
-  return entries.slice().sort((a, b) => {
+function sortByDateDesc(list, field) {
+  return list.slice().sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-    const at = a.start || '';
-    const bt = b.start || '';
+    const at = (a[field || 'start'] || '');
+    const bt = (b[field || 'start'] || '');
     if (at !== bt) return at < bt ? 1 : -1;
     return (b.createdAt || '') < (a.createdAt || '') ? -1 : 1;
   });
 }
 
+/** 事件日期倒序，同一天按开始时间倒序，再按创建时间倒序 */
+function sortEntries(entries) {
+  return sortByDateDesc(entries, 'start');
+}
+
+function sortViolations(violations) {
+  return sortByDateDesc(violations, 'start');
+}
+
 function activeEntries(entries) {
-  return entries.filter(e => !e.deletedAt);
+  return (entries || []).filter(e => !e.deletedAt);
 }
 
 function trashedEntries(entries) {
-  return entries.filter(e => e.deletedAt).sort((a, b) => (a.deletedAt < b.deletedAt ? 1 : -1));
+  return (entries || []).filter(e => e.deletedAt).sort((a, b) => (a.deletedAt < b.deletedAt ? 1 : -1));
 }
 
-/* ---------------- 日志增删改 ---------------- */
+function activeViolations(violations) {
+  return (violations || []).filter(v => !v.deletedAt);
+}
+
+function trashedViolations(violations) {
+  return (violations || []).filter(v => v.deletedAt).sort((a, b) => (a.deletedAt < b.deletedAt ? 1 : -1));
+}
+
+/* ---------------- 事件日志增删改 ---------------- */
 
 function upsertEntry(dir, input) {
   const store = loadStore(dir);
   const existing = input && input.id ? store.entries.find(e => e.id === input.id) : null;
   const entry = normalizeEntry(input || {}, existing, store.members);
+  if (!entry.author) throw new Error('请填写作者姓名');
   entry.updatedAt = nowIso();
   if (existing) {
     store.entries[store.entries.indexOf(existing)] = entry;
@@ -298,7 +400,6 @@ function upsertEntry(dir, input) {
   return { entry, store: payload };
 }
 
-/** 软删除，进回收站 */
 function deleteEntry(dir, id) {
   const store = loadStore(dir);
   const target = store.entries.find(e => e.id === id);
@@ -317,7 +418,6 @@ function restoreEntry(dir, id) {
   return { restored: 1, entry: target, store: payload };
 }
 
-/** 彻底删除：返回需要清理的附件，由调用方删文件 */
 function purgeEntry(dir, id) {
   const store = loadStore(dir);
   const target = store.entries.find(e => e.id === id);
@@ -327,14 +427,63 @@ function purgeEntry(dir, id) {
   return { purged: 1, files: (target.attachments || []).map(a => a.file) };
 }
 
+/* ---------------- 违纪记录增删改 ---------------- */
+
+function upsertViolation(dir, input) {
+  const store = loadStore(dir);
+  const existing = input && input.id ? store.violations.find(v => v.id === input.id) : null;
+  const violation = normalizeViolation(input || {}, existing, store.members);
+  if (!violation.author) throw new Error('请填写记录人（作者）');
+  if (!violation.member && !violation.action && !violation.note) {
+    throw new Error('请填写违纪成员、处理方式或情况说明');
+  }
+  violation.updatedAt = nowIso();
+  if (existing) {
+    store.violations[store.violations.indexOf(existing)] = violation;
+  } else {
+    store.violations.push(violation);
+  }
+  const payload = saveStore(dir, store);
+  return { violation, store: payload };
+}
+
+function deleteViolation(dir, id) {
+  const store = loadStore(dir);
+  const target = store.violations.find(v => v.id === id);
+  if (!target) return { removed: 0, violation: null };
+  target.deletedAt = nowIso();
+  const payload = saveStore(dir, store);
+  return { removed: 1, violation: target, store: payload };
+}
+
+function restoreViolation(dir, id) {
+  const store = loadStore(dir);
+  const target = store.violations.find(v => v.id === id);
+  if (!target || !target.deletedAt) return { restored: 0, violation: null };
+  target.deletedAt = '';
+  const payload = saveStore(dir, store);
+  return { restored: 1, violation: target, store: payload };
+}
+
+function purgeViolation(dir, id) {
+  const store = loadStore(dir);
+  const target = store.violations.find(v => v.id === id);
+  if (!target) return { purged: 0 };
+  store.violations = store.violations.filter(v => v.id !== id);
+  saveStore(dir, store);
+  return { purged: 1 };
+}
+
 function emptyTrash(dir) {
   const store = loadStore(dir);
-  const doomed = store.entries.filter(e => e.deletedAt);
+  const doomedEntries = store.entries.filter(e => e.deletedAt);
+  const doomedViolations = store.violations.filter(v => v.deletedAt);
   store.entries = store.entries.filter(e => !e.deletedAt);
+  store.violations = store.violations.filter(v => !v.deletedAt);
   saveStore(dir, store);
   return {
-    purged: doomed.length,
-    files: doomed.reduce((acc, e) => acc.concat((e.attachments || []).map(a => a.file)), [])
+    purged: doomedEntries.length + doomedViolations.length,
+    files: doomedEntries.reduce((acc, e) => acc.concat((e.attachments || []).map(a => a.file)), [])
   };
 }
 
@@ -359,12 +508,10 @@ function upsertMember(dir, input) {
     store.members.push(member);
   }
 
-  // 改名时同步已挂在日志上的姓名（按 memberId 精确匹配，不做内容比较）
+  // 改名时同步已挂在违纪记录上的姓名（按 memberId 精确匹配，不做内容比较）
   if (existing && oldName && oldName !== member.name) {
-    for (const entry of store.entries) {
-      for (const v of entry.violations || []) {
-        if (v.memberId === member.id) v.member = member.name;
-      }
+    for (const v of store.violations) {
+      if (v.memberId === member.id) v.member = member.name;
     }
   }
 
@@ -378,10 +525,8 @@ function deleteMember(dir, id) {
   if (!target) return { removed: 0 };
   store.members = store.members.filter(m => m.id !== id);
   // 历史记录保留姓名，只是不再关联成员档案
-  for (const entry of store.entries) {
-    for (const v of entry.violations || []) {
-      if (v.memberId === id) v.memberId = '';
-    }
+  for (const v of store.violations) {
+    if (v.memberId === id) v.memberId = '';
   }
   saveStore(dir, store);
   return { removed: 1, member: target };
@@ -407,14 +552,9 @@ function monthlyCounts(entries, months) {
   return out;
 }
 
-/** 违纪按成员聚合 */
-function violationSummary(entries) {
-  const all = [];
-  for (const entry of activeEntries(entries)) {
-    for (const v of entry.violations || []) {
-      all.push(Object.assign({}, v, { date: entry.date, entryId: entry.id }));
-    }
-  }
+/** 违纪按成员聚合（传入独立的违纪记录数组） */
+function violationSummary(violations) {
+  const all = activeViolations(Array.isArray(violations) ? violations : []);
   const map = new Map();
   for (const v of all) {
     const name = v.member || '未记名';
@@ -435,7 +575,7 @@ function violationSummary(entries) {
 
 function countLevels(violations) {
   const out = { 轻微: 0, 一般: 0, 严重: 0 };
-  for (const v of violations) out[v.level] = (out[v.level] || 0) + 1;
+  for (const v of violations || []) out[v.level] = (out[v.level] || 0) + 1;
   return out;
 }
 
@@ -491,19 +631,28 @@ module.exports = {
   isDate,
   isTime,
   normalizeEntry,
+  normalizeViolation,
   normalizeMember,
+  normalizeStore,
   emptyStore,
   storePath,
   loadStore,
   saveStore,
   migrateLegacy,
   sortEntries,
+  sortViolations,
   activeEntries,
   trashedEntries,
+  activeViolations,
+  trashedViolations,
   upsertEntry,
   deleteEntry,
   restoreEntry,
   purgeEntry,
+  upsertViolation,
+  deleteViolation,
+  restoreViolation,
+  purgeViolation,
   emptyTrash,
   upsertMember,
   deleteMember,

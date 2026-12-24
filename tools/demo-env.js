@@ -16,7 +16,7 @@ const OUT = path.join(__dirname, '..', '.preview');
 const SITE = path.join(OUT, 'demo-site');
 const APP = path.join(OUT, 'appdata');
 
-process.env.PORTABLE_EXECUTABLE_DIR = OUT;
+process.env.PORTABLE_EXECUTABLE_DIR = APP;
 const store = require('../electron/store');
 
 async function main() {
@@ -30,7 +30,7 @@ async function main() {
     store.normalizeMember({ name: '赵六', note: '2025 级 / 后勤' })
   ];
 
-  const raw = [
+  const rawEntries = [
     {
       kind: 'event',
       date: '2026-12-14',
@@ -41,20 +41,12 @@ async function main() {
       content: '在架空层搭好摊位，贴了新的招新海报。\n道具箱和音响暂存在器材室，活动结束后记得还回去。',
       status: '进行中',
       tags: ['招新', '物料'],
+      author: '张三',
       attachments: [
         { file: 'images/log/lg-demo-a/1.jpg', name: '摊位正面.jpg' },
         { file: 'images/log/lg-demo-a/2.jpg', name: '海报.jpg' },
         { file: 'images/log/lg-demo-a/3.jpg', name: '合影.jpg' }
       ]
-    },
-    {
-      kind: 'violation',
-      date: '2026-12-14',
-      timeMode: 'point',
-      start: '16:10',
-      title: '例会迟到',
-      status: '',
-      violations: [{ member: '张三', level: '轻微', action: '口头警告', note: '迟到 12 分钟，未提前说明。' }]
     },
     {
       kind: 'custom',
@@ -66,10 +58,7 @@ async function main() {
       content: '临时约的排练，来了 7 个人，把开场走位过了一遍。',
       status: '已完成',
       tags: ['排练'],
-      violations: [
-        { member: '李四', level: '一般', action: '书面检讨', note: '无故缺席且未请假。' },
-        { member: '王五', level: '严重', action: '暂停活动一次', note: '连续两次缺席，并且没有回复通知。' }
-      ]
+      author: '李四'
     },
     {
       kind: 'event',
@@ -78,7 +67,8 @@ async function main() {
       title: '社团文化节收尾',
       content: '清点物资，归还借来的桌椅。',
       status: '已完成',
-      tags: ['收尾']
+      tags: ['收尾'],
+      author: '王五'
     },
     {
       kind: 'event',
@@ -88,7 +78,7 @@ async function main() {
       title: '和指导老师碰了个面',
       content: '确认了经费申请的流程，下次把预算表交上去。',
       tags: ['经费'],
-      violations: [{ member: '张三', level: '轻微', action: '提醒一次' }]
+      author: '张三'
     },
     {
       kind: 'event',
@@ -99,7 +89,7 @@ async function main() {
       title: '十月例会',
       content: '讨论迎新流程，确定了各组的对接人。',
       status: '已完成',
-      violations: [{ member: '赵六', level: '一般', action: '口头警告', note: '值班未到岗。' }]
+      author: '王五'
     },
     {
       kind: 'event',
@@ -111,6 +101,7 @@ async function main() {
       content: '架空层摆摊，收到了 30 多份报名表。',
       status: '已完成',
       tags: ['招新'],
+      author: '李四',
       attachments: [{ file: 'images/log/lg-demo-a/2.jpg', name: '招新现场.jpg' }]
     },
     {
@@ -121,18 +112,70 @@ async function main() {
       end: '11:30',
       title: '去年的社团开放日',
       content: '跨年条目，用来检查年份分组。',
-      status: '已完成'
+      status: '已完成',
+      author: '张三'
     }
   ];
 
-  const entries = raw.map(item => store.normalizeEntry(item, null, members));
-  const data = { schema: 2, updatedAt: new Date().toISOString(), members, entries };
+  const rawViolations = [
+    {
+      date: '2026-12-14',
+      start: '16:10',
+      member: '张三',
+      level: '轻微',
+      action: '口头警告',
+      note: '例会迟到 12 分钟，未提前说明。',
+      author: '李四'
+    },
+    {
+      date: '2026-12-09',
+      start: '19:05',
+      member: '李四',
+      level: '一般',
+      action: '书面检讨',
+      note: '无故缺席且未请假。',
+      author: '张三'
+    },
+    {
+      date: '2026-12-09',
+      start: '19:10',
+      member: '王五',
+      level: '严重',
+      action: '暂停活动一次',
+      note: '连续两次缺席，并且没有回复通知。',
+      author: '张三'
+    },
+    {
+      date: '2026-11-06',
+      start: '12:35',
+      member: '张三',
+      level: '轻微',
+      action: '提醒一次',
+      note: '',
+      author: '王五'
+    },
+    {
+      date: '2026-10-22',
+      start: '18:05',
+      member: '赵六',
+      level: '一般',
+      action: '口头警告',
+      note: '值班未到岗。',
+      author: '李四'
+    }
+  ];
+
+  const entries = rawEntries.map(item => store.normalizeEntry(item, null, members));
+  const violations = rawViolations.map(item => store.normalizeViolation(item, null, members));
+  const data = { schema: 3, updatedAt: new Date().toISOString(), members, entries, violations };
   store.saveStore(SITE, data);
 
   // 页面与素材
   const render = require('../electron/render');
-  fs.writeFileSync(path.join(SITE, 'log.html'), render.renderLogHtml(data, {}), 'utf8');
+  const now = data.updatedAt;
+  fs.writeFileSync(path.join(SITE, 'log.html'), render.renderLogHtml(data, { now }), 'utf8');
   fs.writeFileSync(path.join(SITE, 'log.css'), render.buildLogCss(), 'utf8');
+  fs.writeFileSync(path.join(SITE, 'log-data.json'), JSON.stringify(data, null, 2) + '\n', 'utf8');
   for (const f of ['style.css', 'script.js']) {
     const src = path.join('I:\\nginx-1.30.4\\html', f);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(SITE, f));

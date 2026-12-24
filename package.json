@@ -1,7 +1,7 @@
 {
   "name": "add-log",
-  "version": "2.1.0",
-  "description": "社团日志记录工具：成员、违纪、附件、统计，一键生成站点 log.html",
+  "version": "2.2.0",
+  "description": "社团日志记录工具：独立事件与违纪、作者标注、成员、附件、统计，一键生成站点日志数据与页面",
   "main": "electron/main.js",
   "author": "12yierye",
   "license": "MIT",

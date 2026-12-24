@@ -29,7 +29,18 @@ function readHtml(dir) {
   }
 }
 
-/** 从 log.html 内嵌的 JSON 里恢复数据（数据文件损坏或换机器时用） */
+/** 读取站点根目录下由 Add-Log 维护的 log-data.json（网站与同步工具共用） */
+function readDataFile(dir) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(cfg.logDataPath(dir), 'utf8'));
+    if (!raw || (!Array.isArray(raw.entries) && !Array.isArray(raw.violations))) return null;
+    return store.normalizeStore(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+/** 从 log.html 内嵌的 JSON 里恢复数据（兼容 schema 2/3，作为 log-data.json 的兜底） */
 function readEmbeddedStore(dir) {
   const html = readHtml(dir);
   if (!html) return null;
@@ -37,14 +48,8 @@ function readEmbeddedStore(dir) {
   if (!m) return null;
   try {
     const data = JSON.parse(m[1]);
-    if (!data || !Array.isArray(data.entries)) return null;
-    const members = Array.isArray(data.members) ? data.members.map(x => store.normalizeMember(x, x)) : [];
-    return {
-      schema: data.schema || 2,
-      updatedAt: data.updatedAt,
-      members,
-      entries: data.entries.map(e => store.normalizeEntry(e, e, members))
-    };
+    if (!data || (!Array.isArray(data.entries) && !Array.isArray(data.violations))) return null;
+    return store.normalizeStore(data);
   } catch (_) {
     return null;
   }
@@ -58,10 +63,16 @@ function readEmbeddedStore(dir) {
 function bootstrapStore(dir) {
   const target = dir || cfg.activeDir();
   const local = store.loadStore(target);
-  if (local.entries.length || local.members.length) return { store: local, source: 'local' };
+  if (local.entries.length || local.violations.length || local.members.length) return { store: local, source: 'local' };
+
+  const dataFile = readDataFile(target);
+  if (dataFile && (dataFile.entries.length || dataFile.violations.length)) {
+    const saved = store.saveStore(target, dataFile);
+    return { store: saved, source: 'data' };
+  }
 
   const embedded = readEmbeddedStore(target);
-  if (embedded && embedded.entries.length) {
+  if (embedded && (embedded.entries.length || embedded.violations.length)) {
     const saved = store.saveStore(target, embedded);
     return { store: saved, source: 'embedded' };
   }
@@ -100,7 +111,7 @@ function writeIcon(htmlDir, result) {
 function writeSite(dataStore, options = {}) {
   const config = cfg.loadConfig();
   const htmlDir = options.htmlDir || options.dir || config.activeDir;
-  const result = { ok: false, htmlPath: '', cssPath: '', iconPath: '', backup: '', errors: [] };
+  const result = { ok: false, htmlPath: '', cssPath: '', jsonPath: '', iconPath: '', backup: '', errors: [] };
 
   if (!htmlDir || !fs.existsSync(htmlDir)) {
     result.errors.push(`目标目录不存在：${htmlDir}`);
@@ -109,8 +120,10 @@ function writeSite(dataStore, options = {}) {
 
   const htmlPath = cfg.logHtmlPath(htmlDir);
   const cssPath = cfg.logCssPath(htmlDir);
+  const jsonPath = cfg.logDataPath(htmlDir);
   result.htmlPath = htmlPath;
   result.cssPath = cssPath;
+  result.jsonPath = jsonPath;
 
   // 非本工具生成的 log.html 先留一份，别让人手写的内容直接没了。
   // 备份放到应用自己的 data/backups，不要留在站点目录（那是 web 根目录，会被直接暴露）
@@ -129,12 +142,25 @@ function writeSite(dataStore, options = {}) {
     result.errors.push('备份旧 log.html 失败：' + err.message);
   }
 
-  // 生成时间统一用当前时刻：页脚的「数据更新于」和概览的「最近更新」都指向这次生成
-  const html = render.renderLogHtml(dataStore, { now: options.now || new Date().toISOString() });
+  // 生成时间统一用当前时刻：页脚的「数据更新于」、概览和内嵌数据都指向这次生成
+  const now = options.now || new Date().toISOString();
+  const html = render.renderLogHtml(dataStore, { now });
   const css = render.buildLogCss();
+  const dataJson = JSON.stringify(
+    {
+      schema: store.SCHEMA,
+      updatedAt: now,
+      members: dataStore.members || [],
+      entries: dataStore.entries || [],
+      violations: dataStore.violations || []
+    },
+    null,
+    2
+  );
 
   try {
     cfg.atomicWrite(cssPath, css);
+    cfg.atomicWrite(jsonPath, dataJson + '\n');
     cfg.atomicWrite(htmlPath, html);
     writeIcon(htmlDir, result);
   } catch (err) {
@@ -146,4 +172,4 @@ function writeSite(dataStore, options = {}) {
   return result;
 }
 
-module.exports = { writeSite, readEmbeddedStore, bootstrapStore, stamp };
+module.exports = { writeSite, readEmbeddedStore, readDataFile, bootstrapStore, stamp };

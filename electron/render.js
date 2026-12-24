@@ -8,7 +8,15 @@
  * 这样即使数据文件丢了，也能从 log.html 反向恢复。
  */
 
-const { STATUS_TONES, sortEntries, activeEntries, monthlyCounts, violationSummary } = require('./store');
+const {
+  STATUS_TONES,
+  sortEntries,
+  sortViolations,
+  activeEntries,
+  activeViolations,
+  monthlyCounts,
+  violationSummary
+} = require('./store');
 
 const MARK = '<!-- ADD-LOG:GENERATED -->';
 
@@ -90,28 +98,6 @@ function severityClass(level) {
   return 'sev-mid';
 }
 
-function renderViolationsInline(list) {
-  if (!list || !list.length) return '';
-  const rows = list
-    .map(v => {
-      const parts = [];
-      parts.push(
-        v.member
-          ? `<span class="vio-member">${esc(v.member)}</span>`
-          : '<span class="vio-member vio-member-anon">未记名</span>'
-      );
-      parts.push(`<span class="sev ${severityClass(v.level)}">${esc(v.level)}</span>`);
-      if (v.action) parts.push(`<span class="vio-action">${esc(v.action)}</span>`);
-      const note = v.note ? `<div class="vio-note">${paragraphs(v.note)}</div>` : '';
-      return `<div class="log-vio-item"><div class="log-vio-line">${parts.join('')}</div>${note}</div>`;
-    })
-    .join('\n          ');
-  return `<div class="log-vio">
-          <div class="log-vio-head">违纪记录<span class="log-vio-count">${list.length}</span></div>
-          ${rows}
-        </div>`;
-}
-
 function renderGallery(list) {
   if (!list || !list.length) return '';
   const shown = list.slice(0, 6);
@@ -142,22 +128,57 @@ function renderEntry(entry) {
   const durBadge = dur ? `<span class="log-dur">${esc(dur)}</span>` : '';
   const title = entry.title ? `<div class="log-title">${esc(entry.title)}</div>` : '';
   const content = entry.content ? `<div class="log-content">${paragraphs(entry.content)}</div>` : '';
-  const vio = renderViolationsInline(entry.violations);
   const gallery = renderGallery(entry.attachments);
   const tags = renderTags(entry.tags);
+  const author = `<span class="log-author">作者 · ${esc(entry.author || '未标注')}</span>`;
   const wd = weekday(entry.date);
 
   return `      <div class="log-item ${kindClass}" data-id="${esc(entry.id)}">
         <div class="log-top">
           <span class="log-date">${esc(entry.date)}<span class="log-week">周${esc(wd)}</span></span>
-          ${timeBadge(entry)}${durBadge}${statusTag}
+          ${timeBadge(entry)}${durBadge}${statusTag}${author}
         </div>
         ${title}
         ${content}
         ${tags}
         ${gallery}
-        ${vio}
       </div>`;
+}
+
+function timeBadgePlain(record) {
+  if (!record.start) return '';
+  return `<span class="log-time">${esc(record.start)}</span>`;
+}
+
+function renderViolationCard(v) {
+  const wd = weekday(v.date);
+  const member = v.member
+    ? `<span class="vio-member">${esc(v.member)}</span>`
+    : '<span class="vio-member vio-member-anon">未记名</span>';
+  const action = v.action ? `<span class="vio-action">${esc(v.action)}</span>` : '';
+  const note = v.note ? `<div class="vio-note">${paragraphs(v.note)}</div>` : '';
+  return `      <article class="vio-card" data-id="${esc(v.id)}">
+        <div class="vio-card-top">
+          <span class="log-date">${esc(v.date)}<span class="log-week">周${esc(wd)}</span></span>
+          ${timeBadgePlain(v)}
+          <span class="sev ${severityClass(v.level)}">${esc(v.level)}</span>
+          <span class="log-author">记录人 · ${esc(v.author || '未标注')}</span>
+        </div>
+        <div class="vio-card-line">${member}${action}</div>
+        ${note}
+      </article>`;
+}
+
+function renderViolationSection(violations) {
+  if (!violations.length) return '';
+  const sorted = sortViolations(violations);
+  return `    <section class="vio-records" id="violation-records">
+      <div class="vio-records-head"><h3>违纪记录</h3><span>共 ${sorted.length} 条</span></div>
+      <div class="vio-records-list">
+${sorted.map(renderViolationCard).join('\n')}
+      </div>
+    </section>
+`;
 }
 
 function renderTimeline(entries) {
@@ -267,21 +288,24 @@ ${bars}
 
 function renderLogHtml(store, options = {}) {
   const all = Array.isArray(store.entries) ? store.entries : [];
+  const allViolations = Array.isArray(store.violations) ? store.violations : [];
   const entries = activeEntries(all);
-  const summary = violationSummary(all);
+  const violations = activeViolations(allViolations);
+  const summary = violationSummary(allViolations);
   // 这次生成的时间：概览、页脚、内嵌数据统一用它
   const generatedAt = options.now || new Date().toISOString();
   const payload = {
-    schema: store.schema || 2,
+    schema: 3,
     updatedAt: generatedAt,
     members: store.members || [],
-    entries: all
+    entries: all,
+    violations: allViolations
   };
   const json = JSON.stringify(payload).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
 
   const overview = `    <div class="log-overview">
-      <div class="log-stat"><span class="log-stat-num">${entries.length}</span><span class="log-stat-label">条记录</span></div>
-      <div class="log-stat"><span class="log-stat-num">${summary.total}</span><span class="log-stat-label">条违纪</span></div>
+      <div class="log-stat"><span class="log-stat-num">${entries.length}</span><span class="log-stat-label">条日志</span></div>
+      <div class="log-stat"><span class="log-stat-num">${violations.length}</span><span class="log-stat-label">条违纪</span></div>
       <div class="log-stat log-stat-wide"><span class="log-stat-num">${esc(
         localStamp(generatedAt)
       )}</span><span class="log-stat-label">最近更新</span></div>
@@ -311,6 +335,7 @@ ${overview}${renderTrend(all)}${buildViolationSummary(summary)}${renderYearNav(e
 ${renderTimeline(entries)}
     </div>
 
+${renderViolationSection(violations)}
         <div class="addlog-foot">
             本页由 Add-Log 生成与维护 · 数据更新于 ${esc(localStamp(payload.updatedAt))}
         </div>
@@ -822,6 +847,78 @@ function buildLogCss() {
     text-align: center;
     font-size: 12px;
     color: #b0b4b9;
+}
+
+/* ---------- 作者与违纪记录（独立于事件日志） ---------- */
+.page-log .log-author {
+    margin-left: auto;
+    font-size: 12px;
+    color: #7a7f87;
+    white-space: nowrap;
+}
+
+.page-log .vio-records {
+    margin-top: 28px;
+    padding: 16px 18px 6px;
+    background: #fef7f6;
+    border: 1px solid #f7dcd8;
+    border-radius: 10px;
+}
+
+.page-log .vio-records-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.page-log .vio-records-head h3 {
+    font-size: 14px;
+    font-weight: 700;
+    color: #c5221f;
+    letter-spacing: 0.5px;
+}
+
+.page-log .vio-records-head span {
+    font-size: 12px;
+    color: #b3766f;
+}
+
+.page-log .vio-records-list {
+    display: grid;
+    gap: 10px;
+}
+
+.page-log .vio-card {
+    padding: 12px 14px;
+    background: #fff;
+    border: 1px solid #f7dcd8;
+    border-left: 3px solid #c5221f;
+    border-radius: 8px;
+}
+
+.page-log .vio-card-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.page-log .vio-card-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.page-log .vio-card .vio-note {
+    margin-top: 6px;
+    color: #7a5a56;
+    font-size: 12.5px;
+    line-height: 1.7;
 }
 
 @media (max-width: 640px) {

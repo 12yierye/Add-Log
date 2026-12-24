@@ -25,6 +25,8 @@ const E2E_SCRIPT = `(async () => {
   };
   document.querySelector('#timeModeGroup [data-mode="range"]').click();
   document.querySelector('#kindGroup [data-kind="event"]').click();
+  document.querySelector('#recordTypeGroup [data-record-type="entry"]').click();
+  setVal('author', '端到端测试作者');
   setVal('date', '2026-12-14');
   setVal('start', '16:40');
   setVal('end', '18:30');
@@ -35,13 +37,18 @@ const E2E_SCRIPT = `(async () => {
   status.value = '进行中';
   status.dispatchEvent(new Event('change', { bubbles: true }));
 
-  document.getElementById('btnAddVio').click();
-  const row = document.querySelector('.vio-row');
-  row.querySelector('.vr-member').value = '测试成员';
-  row.querySelector('.vr-level').value = '严重';
-  row.querySelector('.vr-action').value = '书面检讨';
-  row.querySelector('.vr-note').value = '自动测试写入';
+  await new Promise(r => setTimeout(r, 60));
+  document.getElementById('form').requestSubmit();
+  await new Promise(r => setTimeout(r, 1500));
 
+  document.querySelector('#recordTypeGroup [data-record-type="violation"]').click();
+  setVal('vioAuthor', '端到端记录人');
+  setVal('vioDate', '2026-12-14');
+  setVal('vioStart', '16:10');
+  setVal('vioMember', '测试成员');
+  document.getElementById('vioLevel').value = '严重';
+  setVal('vioAction', '书面检讨');
+  setVal('vioNote', '自动测试写入');
   await new Promise(r => setTimeout(r, 60));
   document.getElementById('form').requestSubmit();
   await new Promise(r => setTimeout(r, 1500));

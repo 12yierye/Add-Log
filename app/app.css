@@ -1626,3 +1626,179 @@ input[type="time"] {
     display: none;
   }
 }
+
+/* ================= v2.2：作者字段、独立违纪表单与对称日期时间区 ================= */
+
+[hidden] {
+  display: none !important;
+}
+
+.list-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.list-head-actions .small {
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+
+.record-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.req {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 20px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+  vertical-align: 1px;
+}
+
+.entry-card-author {
+  color: var(--dim-2);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 日期与时间：左右两列同高起点，控件行对齐 */
+.dt-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.dt-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dt-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.3px;
+}
+
+.dt-hint {
+  font-size: 11.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.dt-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0;
+}
+
+.dt-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding-right: 16px;
+}
+
+.dt-col + .dt-col {
+  padding-right: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--line-soft);
+}
+
+.dt-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dim);
+  line-height: 18px;
+}
+
+.dt-col > input[type="date"],
+.dt-col > input[type="time"] {
+  width: 100%;
+  height: 36px;
+  padding: 7px 10px;
+}
+
+.dt-quick {
+  display: flex;
+  gap: 6px;
+}
+
+.dt-quick .mini {
+  flex: 1;
+  height: 34px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dt-col .segmented {
+  align-self: flex-start;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 3px;
+}
+
+.dt-col .seg {
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  line-height: 26px;
+  font-size: 12px;
+}
+
+.dt-col .time-row {
+  min-height: 36px;
+  align-items: center;
+}
+
+.dt-col .time-row input[type="time"] {
+  width: 108px;
+  height: 36px;
+  padding: 7px 10px;
+}
+
+.dt-col .time-row .dur {
+  white-space: nowrap;
+}
+
+#form > .field-hint,
+.dt-panel .field-hint {
+  line-height: 1.55;
+}
+
+@media (max-width: 900px) {
+  .dt-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .dt-col {
+    padding-right: 0;
+  }
+
+  .dt-col + .dt-col {
+    padding-left: 0;
+    padding-top: 14px;
+    border-left: none;
+    border-top: 1px solid var(--line-soft);
+  }
+}

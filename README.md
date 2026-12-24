@@ -9,8 +9,10 @@
 
 **日志**
 - 打开即写，日期默认今天，时间默认当前时刻，`Ctrl + S` 保存、`Ctrl + N` 新建
+- **作者必填**：每条日志/违纪记录都必须由用户手动填写作者，不会自动填充
 - 时间三种模式：**时间点**（一瞬间）、**时间段**（区间，自动算时长）、**只记日期**
-- **违纪记录**：成员 + 等级（轻微/一般/严重）+ 处理方式 + 说明；可留空、可一条日志挂多条
+- 日期与时间放在同一块对称面板中（左右两列对齐，参考 CountingDown 的设置布局）
+- **事件日志与违纪记录完全分离**：事件不再内嵌违纪条目，违纪记录有独立表单、独立列表筛选、独立统计和独立删除/回收站
 - **自定义事件**：标题、详情、日期全手填，日期可往前推到任意一天
 - **图片附件**：选择、拖拽、`Ctrl + V` 粘贴；自动压缩到 1600px 宽，存进站点 `images/log/`
 - **标签**：最多 5 个，页面上显示成 `#标签`
@@ -39,7 +41,7 @@ start.bat
 
 :: 打包便携版（会先重新生成图标）
 npm run dist
-:: 产物：dist\Add-Log-2.1.0-portable.exe
+:: 产物：dist\Add-Log-2.2.0-portable.exe
 ```
 
 便携版把 `data/` 放在 exe 同级目录，整个文件夹拷走就能继续用。
@@ -67,10 +69,10 @@ Add-Log/
 │  ├─ main.js            窗口与 IPC
 │  ├─ preload.js         contextBridge 接口
 │  ├─ config.js          路径、多站点配置、原子写入
-│  ├─ store.js           数据模型（schema 2）与增删改查
+│  ├─ store.js           数据模型（schema 3）与增删改查
 │  ├─ attachments.js     图片压缩、落盘、安全删除
 │  ├─ render.js          log.html / log.css 生成器
-│  ├─ sync.js            写盘流水线（备份 → 原子写入）
+│  ├─ sync.js            写盘流水线（备份 → 原子写入 log.html / log.css / log-data.json）
 │  ├─ exporter.js        Markdown / CSV / JSON
 │  └─ devhooks.js        仅自检用（截图、填表、切视图）
 ├─ tools/
@@ -84,12 +86,12 @@ Add-Log/
    └─ backups/           接管前的旧 log.html 备份
 ```
 
-## 数据模型（schema 2）
+## 数据模型（schema 3）
 
 ```json
 {
-  "schema": 2,
-  "updatedAt": "2026-12-14T10:37:00.000Z",
+  "schema": 3,
+  "updatedAt": "2026-12-24T10:37:00.000Z",
   "members": [
     { "id": "mb-xxx", "name": "张三", "note": "2024 级 / 宣传部", "active": true, "createdAt": "...", "updatedAt": "..." }
   ],
@@ -97,6 +99,7 @@ Add-Log/
     {
       "id": "lg-mxn3yafa-qqb8",
       "kind": "event",
+      "author": "张三",
       "date": "2026-12-14",
       "timeMode": "range",
       "start": "16:40",
@@ -105,12 +108,25 @@ Add-Log/
       "content": "第一行\n第二行",
       "status": "进行中",
       "tags": ["招新", "物料"],
-      "violations": [
-        { "memberId": "mb-xxx", "member": "张三", "level": "轻微", "action": "口头警告", "note": "迟到 12 分钟" }
-      ],
       "attachments": [
         { "file": "images/log/lg-mxn3yafa-qqb8/1.jpg", "name": "摊位正面.jpg", "w": 1600, "h": 1200, "size": 182000 }
       ],
+      "createdAt": "...",
+      "updatedAt": "...",
+      "deletedAt": ""
+    }
+  ],
+  "violations": [
+    {
+      "id": "vio-mxn3yafa-abcd",
+      "author": "李四",
+      "date": "2026-12-14",
+      "start": "16:10",
+      "memberId": "mb-xxx",
+      "member": "张三",
+      "level": "轻微",
+      "action": "口头警告",
+      "note": "迟到 12 分钟",
       "createdAt": "...",
       "updatedAt": "...",
       "deletedAt": ""
@@ -119,19 +135,9 @@ Add-Log/
 }
 ```
 
-- `kind`：`event` / `custom` / `violation`，只影响页面强调色
+- `kind`：`event` / `custom`（事件日志），只影响页面强调色；违纪记录独立存放，不挂在事件上
+- `author`：作者/记录人，新增或编辑时必须由用户手动填写；旧数据迁移后可能为空，页面显示「未标注」
 - `deletedAt` 非空 = 在回收站，不参与页面生成，但保留在内嵌数据里（保证可恢复）
-- 编辑、删除、改名同步**只按 id** 匹配，不做内容比较
-
-## 写入规则
-
-1. 检查目标目录
-2. 旧 `log.html` 若无生成标记，先备份到 `data/backups/`（不放在 web 根目录，避免被直接访问）
-3. 原子写入 `log.css`、`log.html`、`log-icon.png`
-
-保存/删除/恢复都只做这三步。应用不调用 git，也不会提交、推送任何东西。
-
-`log.html` 是静态生成的：不依赖前端取数，双击打开 / nginx 托管 / 禁用 JS 都能正常显示；整份数据（含回收站条目、成员）以 JSON 内嵌在页面底部，可反向恢复。
 
 ### 页面结构
 

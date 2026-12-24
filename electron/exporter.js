@@ -3,6 +3,7 @@
 /**
  * 数据导出：Markdown / CSV / JSON。
  * 纯字符串生成，文件落盘交给主进程的保存对话框。
+ * 事件日志与违纪记录是两类独立数据：Markdown 分段输出，CSV 用「记录类型」区分。
  */
 
 const LEVEL_ORDER = ['严重', '一般', '轻微'];
@@ -13,14 +14,14 @@ function weekday(dateStr) {
   return '周' + '日一二三四五六'[new Date(y, m - 1, d).getDay()];
 }
 
-function timeText(entry) {
-  if (entry.timeMode === 'allday' || !entry.start) return '';
-  if (entry.timeMode === 'range' && entry.end && entry.end !== entry.start) return `${entry.start}–${entry.end}`;
-  return entry.start;
+function timeText(record) {
+  if (record.timeMode === 'allday' || !record.start) return '';
+  if (record.timeMode === 'range' && record.end && record.end !== record.start) return `${record.start}–${record.end}`;
+  return record.start;
 }
 
 function kindLabel(kind) {
-  return { event: '事件', custom: '自定义', violation: '违纪' }[kind] || '事件';
+  return { event: '事件', custom: '自定义' }[kind] || '事件';
 }
 
 function pad2(n) {
@@ -32,19 +33,38 @@ function stamp() {
   return `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}`;
 }
 
-/** 按日期倒序排列后分月输出 */
+function active(list) {
+  return (list || []).filter(item => !item.deletedAt);
+}
+
+function byDateDesc(a, b) {
+  return (
+    String(b.date || '').localeCompare(String(a.date || '')) ||
+    String(b.start || '').localeCompare(String(a.start || '')) ||
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+}
+
+/** 按日期倒序排列后分月输出事件日志，并单独输出违纪记录 */
 function toMarkdown(entries, options = {}) {
-  const sorted = entries
-    .filter(e => !e.deletedAt)
-    .slice()
-    .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.start || '').localeCompare(a.start || '')));
+  const sorted = active(entries).slice().sort(byDateDesc);
+  const violations = active(options.violations).slice().sort(byDateDesc);
 
   const lines = [];
   const title = options.title || '社团日志';
   lines.push(`# ${title}`);
   lines.push('');
-  lines.push(`> 导出时间 ${new Date().toLocaleString('zh-CN')} · 共 ${sorted.length} 条记录`);
+  lines.push(
+    `> 导出时间 ${new Date().toLocaleString('zh-CN')} · ${sorted.length} 条日志 · ${violations.length} 条违纪记录`
+  );
   lines.push('');
+  lines.push('## 事件日志');
+  lines.push('');
+
+  if (!sorted.length) {
+    lines.push('（暂无事件日志）');
+    lines.push('');
+  }
 
   let currentMonth = '';
   for (const entry of sorted) {
@@ -52,15 +72,16 @@ function toMarkdown(entries, options = {}) {
     if (month !== currentMonth) {
       currentMonth = month;
       const [y, m] = month.split('-');
-      lines.push(`## ${y} 年 ${Number(m)} 月`);
+      lines.push(`### ${y} 年 ${Number(m)} 月`);
       lines.push('');
     }
 
     const bits = [`**${entry.date}**`, weekday(entry.date), timeText(entry)];
     const head = bits.filter(Boolean).join(' · ');
-    lines.push(`### ${entry.title || kindLabel(entry.kind)}`);
+    lines.push(`#### ${entry.title || kindLabel(entry.kind)}`);
     lines.push('');
     lines.push(`- ${head}`);
+    lines.push(`- 作者：${entry.author || '未标注'}`);
     if (entry.status) lines.push(`- 状态：${entry.status}`);
     if (entry.tags && entry.tags.length) lines.push(`- 标签：${entry.tags.map(t => '`' + t + '`').join(' ')}`);
     lines.push('');
@@ -72,23 +93,30 @@ function toMarkdown(entries, options = {}) {
       }
     }
 
-    if (entry.violations && entry.violations.length) {
-      lines.push('| 成员 | 等级 | 处理方式 | 说明 |');
-      lines.push('| --- | --- | --- | --- |');
-      for (const v of entry.violations) {
-        lines.push(
-          `| ${v.member || '未记名'} | ${v.level} | ${v.action || '—'} | ${(v.note || '—').replace(/\n/g, ' ')} |`
-        );
-      }
-      lines.push('');
-    }
-
     if (entry.attachments && entry.attachments.length) {
       lines.push(`附件：${entry.attachments.map(a => `[${a.name}](${a.file})`).join(' · ')}`);
       lines.push('');
     }
 
     lines.push('---');
+    lines.push('');
+  }
+
+  lines.push('## 违纪记录');
+  lines.push('');
+  if (!violations.length) {
+    lines.push('（暂无违纪记录）');
+    lines.push('');
+  } else {
+    lines.push('| 日期 | 时间 | 成员 | 等级 | 处理方式 | 说明 | 记录人 |');
+    lines.push('| --- | --- | --- | --- | --- | --- | --- |');
+    for (const v of violations) {
+      lines.push(
+        `| ${v.date || ''} | ${v.start || '—'} | ${v.member || '未记名'} | ${v.level} | ${v.action || '—'} | ${(
+          v.note || '—'
+        ).replace(/\n/g, ' ')} | ${v.author || '未标注'} |`
+      );
+    }
     lines.push('');
   }
 
@@ -100,27 +128,65 @@ function csvCell(value) {
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
-function toCsv(entries) {
+function toCsv(entries, violations) {
   const rows = [
-    ['日期', '星期', '开始', '结束', '类型', '标题', '详情', '状态', '标签', '违纪数', '违纪明细', '附件数']
+    [
+      '日期',
+      '星期',
+      '开始',
+      '结束',
+      '作者',
+      '记录类型',
+      '标题',
+      '详情',
+      '状态',
+      '标签',
+      '违纪成员',
+      '违纪等级',
+      '处理方式',
+      '情况说明',
+      '附件数'
+    ]
   ];
-  const sorted = entries.filter(e => !e.deletedAt).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+  const sorted = active(entries).slice().sort(byDateDesc);
+  const sortedViolations = active(violations).slice().sort(byDateDesc);
+
   for (const entry of sorted) {
     rows.push([
       entry.date,
       weekday(entry.date),
       entry.start || '',
       entry.end || '',
+      entry.author || '',
       kindLabel(entry.kind),
       entry.title || '',
       entry.content || '',
       entry.status || '',
       (entry.tags || []).join(' '),
-      (entry.violations || []).length,
-      (entry.violations || [])
-        .map(v => `${v.member || '未记名'}/${v.level}${v.action ? '/' + v.action : ''}${v.note ? '/' + v.note : ''}`)
-        .join('; '),
+      '',
+      '',
+      '',
+      '',
       (entry.attachments || []).length
+    ]);
+  }
+  for (const v of sortedViolations) {
+    rows.push([
+      v.date,
+      weekday(v.date),
+      v.start || '',
+      '',
+      v.author || '',
+      '违纪记录',
+      v.member || '未记名',
+      v.note || '',
+      '',
+      '',
+      v.member || '',
+      v.level || '',
+      v.action || '',
+      v.note || '',
+      0
     ]);
   }
   // BOM 让 Excel 直接认出 UTF-8
@@ -130,10 +196,11 @@ function toCsv(entries) {
 function toJson(store) {
   return JSON.stringify(
     {
-      schema: store.schema,
+      schema: 3,
       updatedAt: new Date().toISOString(),
       members: store.members || [],
-      entries: (store.entries || []).filter(e => !e.deletedAt)
+      entries: active(store.entries),
+      violations: active(store.violations)
     },
     null,
     2
@@ -146,10 +213,11 @@ function suggestedName(format, scope) {
 }
 
 function build(format, store, options = {}) {
-  const entries = (store.entries || []).filter(e => !e.deletedAt);
-  if (format === 'csv') return toCsv(entries);
+  const entries = active(store.entries);
+  const violations = active(store.violations);
+  if (format === 'csv') return toCsv(entries, violations);
   if (format === 'json') return toJson(store);
-  return toMarkdown(entries, options);
+  return toMarkdown(entries, Object.assign({}, options, { violations }));
 }
 
 module.exports = { build, toMarkdown, toCsv, toJson, suggestedName, LEVEL_ORDER };

@@ -180,6 +180,10 @@ function logCssPath(dir) {
   return path.join(dir || activeDir(), 'log.css');
 }
 
+function logDataPath(dir) {
+  return path.join(dir || activeDir(), 'log-data.json');
+}
+
 module.exports = {
   DEFAULT_HTML_DIR,
   baseDir,
@@ -196,5 +200,6 @@ module.exports = {
   atomicWrite,
   readJson,
   logHtmlPath,
-  logCssPath
+  logCssPath,
+  logDataPath
 };

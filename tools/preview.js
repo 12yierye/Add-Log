@@ -18,7 +18,7 @@ const sharp = require('sharp');
 
 const SITE = 'I:\\nginx-1.30.4\\html';
 
-const demo = [
+const demoEntries = [
   {
     kind: 'event',
     date: '2026-12-14',
@@ -29,23 +29,12 @@ const demo = [
     content: '在架空层搭好摊位，贴了新的招新海报。\n道具箱和音响暂存在器材室，活动结束后记得还回去。',
     status: '进行中',
     tags: ['招新', '物料'],
+    author: '张三',
     attachments: [
       { file: 'images/log/lg-demo-a/1.jpg', name: '摊位正面.jpg' },
       { file: 'images/log/lg-demo-a/2.jpg', name: '海报.jpg' },
       { file: 'images/log/lg-demo-a/3.jpg', name: '合影.jpg' }
-    ],
-    violations: []
-  },
-  {
-    kind: 'violation',
-    date: '2026-12-14',
-    timeMode: 'point',
-    start: '16:10',
-    title: '例会迟到',
-    content: '',
-    status: '',
-    tags: [],
-    violations: [{ member: '张三', level: '轻微', action: '口头警告', note: '迟到 12 分钟，未提前说明。' }]
+    ]
   },
   {
     kind: 'custom',
@@ -57,10 +46,7 @@ const demo = [
     content: '临时约的排练，来了 7 个人，把开场走位过了一遍。',
     status: '已完成',
     tags: ['排练'],
-    violations: [
-      { member: '李四', level: '一般', action: '书面检讨', note: '无故缺席且未请假。' },
-      { member: '王五', level: '严重', action: '暂停活动一次', note: '连续两次缺席，并且没有回复通知。' }
-    ]
+    author: '李四'
   },
   {
     kind: 'event',
@@ -70,7 +56,7 @@ const demo = [
     content: '清点物资，归还借来的桌椅。<script>alert("xss")</script> 这段是故意写进来测试转义的。',
     status: '已完成',
     tags: ['收尾'],
-    violations: []
+    author: '王五'
   },
   {
     kind: 'event',
@@ -81,7 +67,7 @@ const demo = [
     content: '确认了经费申请的流程，下次把预算表交上去。',
     status: '',
     tags: ['经费'],
-    violations: [{ member: '张三', level: '轻微', action: '提醒一次', note: '' }]
+    author: '张三'
   },
   {
     kind: 'event',
@@ -93,7 +79,37 @@ const demo = [
     content: '跨年条目，用来检查年份分组和年份导航。',
     status: '已完成',
     tags: [],
-    violations: []
+    author: '李四'
+  }
+];
+
+const demoViolations = [
+  {
+    date: '2026-12-14',
+    start: '16:10',
+    member: '张三',
+    level: '轻微',
+    action: '口头警告',
+    note: '例会迟到 12 分钟，未提前说明。',
+    author: '李四'
+  },
+  {
+    date: '2026-12-09',
+    start: '19:05',
+    member: '王五',
+    level: '一般',
+    action: '书面检讨',
+    note: '无故缺席且未请假。',
+    author: '张三'
+  },
+  {
+    date: '2026-12-09',
+    start: '19:10',
+    member: '赵六',
+    level: '严重',
+    action: '暂停活动一次',
+    note: '连续两次缺席，并且没有回复通知。',
+    author: '张三'
   }
 ];
 
@@ -115,11 +131,14 @@ async function main() {
   await ensureDemoImages();
 
   const members = ['张三', '李四', '王五'].map(name => store.normalizeMember({ name, note: '2024 级' }));
-  const entries = demo.map(item => store.normalizeEntry(item, null, members));
-  const data = { schema: 2, updatedAt: new Date().toISOString(), members, entries };
+  const entries = demoEntries.map(item => store.normalizeEntry(item, null, members));
+  const violations = demoViolations.map(item => store.normalizeViolation(item, null, members));
+  const now = new Date().toISOString();
+  const data = { schema: 3, updatedAt: now, members, entries, violations };
 
-  fs.writeFileSync(path.join(OUT, 'log.html'), render.renderLogHtml(data, { now: new Date().toISOString() }), 'utf8');
+  fs.writeFileSync(path.join(OUT, 'log.html'), render.renderLogHtml(data, { now }), 'utf8');
   fs.writeFileSync(path.join(OUT, 'log.css'), render.buildLogCss(), 'utf8');
+  fs.writeFileSync(path.join(OUT, 'log-data.json'), JSON.stringify(data, null, 2) + '\n', 'utf8');
 
   for (const asset of ['style.css', 'script.js']) {
     const src = path.join(SITE, asset);
@@ -128,7 +147,7 @@ async function main() {
   const icon = path.join(__dirname, '..', 'app', 'icon.png');
   if (fs.existsSync(icon)) fs.copyFileSync(icon, path.join(OUT, 'log-icon.png'));
 
-  console.log('预览已生成：' + path.join(OUT, 'log.html') + `（${entries.length} 条）`);
+  console.log(`预览已生成：${path.join(OUT, 'log.html')}（${entries.length} 条日志 / ${violations.length} 条违纪）`);
 }
 
 main().catch(err => {
